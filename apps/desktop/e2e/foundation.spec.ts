@@ -35,7 +35,6 @@ test.afterAll(async () => {
 
 test('says when the server is unreachable, then connects once it is up', async () => {
   await expect(page.getByRole('heading', { name: 'Can’t reach Eclipse' })).toBeVisible();
-  await page.screenshot({ path: test.info().outputPath('unreachable.png') });
 
   api = spawn(process.execPath, ['--env-file-if-exists=../../.env', 'dist/main.js'], {
     cwd: apiDir,
@@ -43,8 +42,6 @@ test('says when the server is unreachable, then connects once it is up', async (
     stdio: 'inherit',
   });
   await expect(page.getByRole('heading', { name: 'Connected' })).toBeVisible({ timeout: 20_000 });
-  await page.waitForTimeout(1_200);
-  await page.screenshot({ path: test.info().outputPath('connected.png') });
 });
 
 test('gives the page no Node.js and only the bridge', async () => {
