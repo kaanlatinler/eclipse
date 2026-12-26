@@ -1,0 +1,973 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Rules Prisma cannot express (CHECK constraints, partial indexes, full-text
+// search) live in the migrations and are listed in docs/DATABASE.md.
+
+// ───────────────────────────── Accounts ─────────────────────────────
+
+enum PlatformRole {
+  USER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  DEACTIVATED
+  SUSPENDED
+  DELETED
+}
+
+model User {
+  id              String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  /// Lowercase. Replaced by a tombstone name when the account is deleted.
+  username        String        @unique @db.VarChar(32)
+  /// Lowercase. Null only after deletion.
+  email           String?       @unique @db.VarChar(254)
+  emailVerifiedAt DateTime?     @db.Timestamptz(3)
+  /// Null only after deletion.
+  passwordHash    String?
+  platformRole    PlatformRole  @default(USER)
+  status          AccountStatus @default(ACTIVE)
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
+  deletedAt       DateTime?     @db.Timestamptz(3)
+
+  profile              UserProfile?
+  settings             UserSettings?
+  devices              UserDevice[]
+  sessions             Session[]
+  emailTokens          EmailToken[]
+  ownedServers         Server[]                   @relation("ServerOwner")
+  memberships          ServerMember[]
+  bans                 ServerBan[]                @relation("BannedUser")
+  bansIssued           ServerBan[]                @relation("BanIssuer")
+  invitations          Invitation[]
+  messages             Message[]
+  mentions             MessageMention[]
+  reactions            MessageReaction[]
+  pins                 PinnedMessage[]
+  channelReads         ChannelReadState[]
+  files                StoredFile[]
+  sentRequests         FriendRequest[]            @relation("RequestSender")
+  receivedRequests     FriendRequest[]            @relation("RequestReceiver")
+  friendshipsA         Friendship[]               @relation("FriendA")
+  friendshipsB         Friendship[]               @relation("FriendB")
+  blocksMade           BlockedUser[]              @relation("Blocker")
+  blocksReceived       BlockedUser[]              @relation("Blocked")
+  ownedConversations   DirectConversation[]
+  conversations        DirectConversationMember[]
+  notifications        Notification[]             @relation("NotificationRecipient")
+  causedNotifications  Notification[]             @relation("NotificationActor")
+  notificationSettings NotificationSetting[]
+  reportsMade          Report[]                   @relation("Reporter")
+  reportsAgainst       Report[]                   @relation("ReportedUser")
+  reportsResolved      Report[]                   @relation("ReportResolver")
+  moderationActions    ModerationLog[]            @relation("ModerationActor")
+  moderationReceived   ModerationLog[]            @relation("ModerationTarget")
+  auditEntries         AuditLog[]
+  callsStarted         Call[]
+  callParticipations   CallParticipant[]
+
+  @@map("users")
+}
+
+model UserProfile {
+  userId           String    @id @db.Uuid
+  displayName      String    @db.VarChar(48)
+  bio              String?   @db.VarChar(500)
+  accentColor      String?   @db.VarChar(7)
+  avatarFileId     String?   @unique @db.Uuid
+  customStatus     String?   @db.VarChar(128)
+  customStatusEnds DateTime? @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  avatar StoredFile? @relation(fields: [avatarFileId], references: [id], onDelete: SetNull)
+
+  @@map("user_profiles")
+}
+
+enum Audience {
+  EVERYONE
+  SHARED_SERVERS
+  FRIENDS
+  NOBODY
+}
+
+/// The status the user chose. Whether they are connected lives in Redis.
+enum ChosenPresence {
+  ONLINE
+  IDLE
+  DND
+  INVISIBLE
+}
+
+enum Density {
+  COMFORTABLE
+  COMPACT
+}
+
+/// Settings that follow the account. Device-bound ones (audio devices,
+/// shortcuts, auto-start) are kept on the device.
+model UserSettings {
+  userId                String         @id @db.Uuid
+  chosenPresence        ChosenPresence @default(ONLINE)
+  density               Density        @default(COMFORTABLE)
+  friendRequestsFrom    Audience       @default(EVERYONE)
+  directMessagesFrom    Audience       @default(SHARED_SERVERS)
+  presenceVisibleTo     Audience       @default(SHARED_SERVERS)
+  profileVisibleTo      Audience       @default(EVERYONE)
+  desktopNotifications  Boolean        @default(true)
+  notificationPreviews  Boolean        @default(true)
+  notificationSounds    Boolean        @default(true)
+  onboardingCompletedAt DateTime?      @db.Timestamptz(3)
+  updatedAt             DateTime       @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+model UserDevice {
+  id         String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId     String   @db.Uuid
+  name       String   @db.VarChar(100)
+  platform   String   @db.VarChar(20)
+  appVersion String   @db.VarChar(32)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  lastSeenAt DateTime @default(now()) @db.Timestamptz(3)
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions Session[]
+
+  @@index([userId])
+  @@map("user_devices")
+}
+
+model Session {
+  id           String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId       String    @db.Uuid
+  deviceId     String    @db.Uuid
+  ipAddress    String?   @db.Inet
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  lastActiveAt DateTime  @default(now()) @db.Timestamptz(3)
+  /// Absolute end. Rotation never extends it.
+  expiresAt    DateTime  @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+  revokeReason String?   @db.VarChar(32)
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device        UserDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([deviceId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+/// One row per issued token. A second use of a row with `usedAt` set is reuse.
+model RefreshToken {
+  id        String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  sessionId String    @db.Uuid
+  tokenHash Bytes     @unique @db.ByteA
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@map("refresh_tokens")
+}
+
+enum EmailTokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+  CHANGE_EMAIL
+}
+
+model EmailToken {
+  id         String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId     String            @db.Uuid
+  purpose    EmailTokenPurpose
+  tokenHash  Bytes             @unique @db.ByteA
+  /// The address this token proves. Set for CHANGE_EMAIL.
+  newEmail   String?           @db.VarChar(254)
+  createdAt  DateTime          @default(now()) @db.Timestamptz(3)
+  expiresAt  DateTime          @db.Timestamptz(3)
+  consumedAt DateTime?         @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+  @@map("email_tokens")
+}
+
+// ───────────────────────────── Servers ─────────────────────────────
+
+model Server {
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  name        String   @db.VarChar(80)
+  description String?  @db.VarChar(500)
+  iconFileId  String?  @unique @db.Uuid
+  ownerId     String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  // Restrict: ownership must be transferred before an owner's row can go.
+  owner                User                  @relation("ServerOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  icon                 StoredFile?           @relation(fields: [iconFileId], references: [id], onDelete: SetNull)
+  members              ServerMember[]
+  bans                 ServerBan[]
+  invitations          Invitation[]
+  roles                Role[]
+  channels             Channel[]
+  notifications        Notification[]
+  notificationSettings NotificationSetting[]
+  reports              Report[]
+  moderationLogs       ModerationLog[]
+
+  @@index([ownerId])
+  @@map("servers")
+}
+
+model ServerMember {
+  serverId String   @db.Uuid
+  userId   String   @db.Uuid
+  nickname String?  @db.VarChar(48)
+  joinedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  server      Server              @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roles       MemberRole[]
+  permissions ChannelPermission[]
+
+  @@id([serverId, userId])
+  @@index([userId])
+  @@index([serverId, joinedAt])
+  @@map("server_members")
+}
+
+model ServerBan {
+  serverId   String   @db.Uuid
+  userId     String   @db.Uuid
+  bannedById String?  @db.Uuid
+  reason     String?  @db.VarChar(500)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  server   Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  user     User   @relation("BannedUser", fields: [userId], references: [id], onDelete: Cascade)
+  bannedBy User?  @relation("BanIssuer", fields: [bannedById], references: [id], onDelete: SetNull)
+
+  @@id([serverId, userId])
+  @@index([userId])
+  @@index([bannedById])
+  @@map("server_bans")
+}
+
+model Invitation {
+  id          String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  code        String    @unique @db.VarChar(16)
+  serverId    String    @db.Uuid
+  createdById String?   @db.Uuid
+  maxUses     Int?
+  useCount    Int       @default(0)
+  expiresAt   DateTime? @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  server        Server         @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  notifications Notification[]
+
+  @@index([serverId, createdAt])
+  @@index([createdById])
+  @@map("invitations")
+}
+
+// ─────────────────────── Roles and permissions ───────────────────────
+
+/// The catalogue of permissions. An enum, so an unknown one cannot be stored.
+enum Permission {
+  ADMINISTRATOR
+  MANAGE_SERVER
+  MANAGE_CHANNELS
+  MANAGE_ROLES
+  MANAGE_MEMBERS
+  KICK_MEMBERS
+  BAN_MEMBERS
+  MANAGE_INVITATIONS
+  VIEW_CHANNEL
+  SEND_MESSAGES
+  ATTACH_FILES
+  MANAGE_MESSAGES
+  MENTION_EVERYONE
+  CONNECT
+  SPEAK
+  USE_VIDEO
+  SHARE_SCREEN
+}
+
+enum RoleKind {
+  ADMINISTRATOR
+  MODERATOR
+  /// Held by every member, without a MemberRole row. One per server.
+  MEMBER
+  CUSTOM
+}
+
+model Role {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  serverId  String   @db.Uuid
+  kind      RoleKind @default(CUSTOM)
+  name      String   @db.VarChar(48)
+  color     String?  @db.VarChar(7)
+  /// Higher outranks lower. The MEMBER role is 0.
+  position  Int
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  server             Server              @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  permissions        RolePermission[]
+  members            MemberRole[]
+  channelPermissions ChannelPermission[]
+
+  // Target of the composite keys that stop roles crossing servers.
+  @@unique([serverId, id])
+  @@index([serverId, position])
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId     String     @db.Uuid
+  permission Permission
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permission])
+  @@map("role_permissions")
+}
+
+model MemberRole {
+  serverId   String   @db.Uuid
+  userId     String   @db.Uuid
+  roleId     String   @db.Uuid
+  assignedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  member ServerMember @relation(fields: [serverId, userId], references: [serverId, userId], onDelete: Cascade)
+  role   Role         @relation(fields: [serverId, roleId], references: [serverId, id], onDelete: Cascade)
+
+  @@id([serverId, userId, roleId])
+  @@index([serverId, roleId])
+  @@map("member_roles")
+}
+
+enum ChannelType {
+  CATEGORY
+  TEXT
+  ANNOUNCEMENT
+  VOICE
+}
+
+model Channel {
+  id          String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  serverId    String      @db.Uuid
+  parentId    String?     @db.Uuid
+  type        ChannelType
+  name        String      @db.VarChar(80)
+  description String?     @db.VarChar(1000)
+  position    Int
+  /// Voice channels only. Null means the platform limit.
+  userLimit   Int?
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @db.Timestamptz(3)
+
+  server               Server                @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  // NoAction: deleting a category first moves its channels out, in one transaction.
+  parent               Channel?              @relation("Category", fields: [serverId, parentId], references: [serverId, id], onDelete: NoAction, onUpdate: NoAction)
+  children             Channel[]             @relation("Category")
+  permissions          ChannelPermission[]
+  messages             Message[]
+  readStates           ChannelReadState[]
+  notifications        Notification[]
+  notificationSettings NotificationSetting[]
+  moderationLogs       ModerationLog[]
+
+  @@unique([serverId, id])
+  @@index([serverId, position])
+  @@index([serverId, parentId])
+  @@map("channels")
+}
+
+enum PermissionEffect {
+  ALLOW
+  DENY
+}
+
+/// An override for one role or one member, never both.
+model ChannelPermission {
+  id         String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  serverId   String           @db.Uuid
+  channelId  String           @db.Uuid
+  roleId     String?          @db.Uuid
+  userId     String?          @db.Uuid
+  permission Permission
+  effect     PermissionEffect
+
+  channel Channel       @relation(fields: [serverId, channelId], references: [serverId, id], onDelete: Cascade)
+  role    Role?         @relation(fields: [serverId, roleId], references: [serverId, id], onDelete: Cascade)
+  member  ServerMember? @relation(fields: [serverId, userId], references: [serverId, userId], onDelete: Cascade)
+
+  @@unique([channelId, roleId, permission])
+  @@unique([channelId, userId, permission])
+  @@index([serverId, channelId])
+  @@index([serverId, roleId])
+  @@index([serverId, userId])
+  @@map("channel_permissions")
+}
+
+// ───────────────────────────── Messages ─────────────────────────────
+
+enum MessageScope {
+  CHANNEL
+  DIRECT
+}
+
+/// Every message. A DIRECT one has a DirectMessage row naming its conversation.
+/// IDs are UUIDv7 from the database, so ordering by ID is ordering by time.
+model Message {
+  id               String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  scope            MessageScope
+  channelId        String?      @db.Uuid
+  authorId         String       @db.Uuid
+  /// Chosen by the client. A retry with the same value returns the first message.
+  clientNonce      String       @db.Uuid
+  /// Emptied when the message is deleted.
+  content          String       @db.VarChar(4000)
+  replyToId        String?      @db.Uuid
+  mentionsEveryone Boolean      @default(false)
+  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  editedAt         DateTime?    @db.Timestamptz(3)
+  deletedAt        DateTime?    @db.Timestamptz(3)
+
+  channel       Channel?             @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  // Restrict: accounts are tombstoned, never removed, so history keeps its author.
+  author        User                 @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  replyTo       Message?             @relation("Replies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies       Message[]            @relation("Replies")
+  direct        DirectMessage?
+  attachments   MessageAttachment[]
+  mentions      MessageMention[]
+  reactions     MessageReaction[]
+  pin           PinnedMessage?
+  linkPreviews  MessageLinkPreview[]
+  notifications Notification[]
+  reports       Report[]
+
+  @@unique([authorId, clientNonce])
+  @@unique([id, scope])
+  @@index([channelId, id(sort: Desc)])
+  @@index([replyToId])
+  @@map("messages")
+}
+
+model DirectMessage {
+  messageId      String       @id @db.Uuid
+  /// Always DIRECT. Part of the key so a channel message cannot be linked.
+  scope          MessageScope @default(DIRECT)
+  conversationId String       @db.Uuid
+
+  message      Message            @relation(fields: [messageId, scope], references: [id, scope], onDelete: Cascade)
+  conversation DirectConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, scope])
+  @@index([conversationId, messageId(sort: Desc)])
+  @@map("direct_messages")
+}
+
+model MessageAttachment {
+  messageId String @db.Uuid
+  fileId    String @unique @db.Uuid
+  position  Int    @db.SmallInt
+
+  message Message    @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  file    StoredFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, fileId])
+  @@map("message_attachments")
+}
+
+model MessageMention {
+  messageId String @db.Uuid
+  userId    String @db.Uuid
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId, messageId(sort: Desc)])
+  @@map("message_mentions")
+}
+
+model MessageReaction {
+  messageId String   @db.Uuid
+  userId    String   @db.Uuid
+  emoji     String   @db.VarChar(32)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, emoji, userId])
+  @@index([userId])
+  @@map("message_reactions")
+}
+
+model PinnedMessage {
+  messageId  String   @id @db.Uuid
+  pinnedById String?  @db.Uuid
+  pinnedAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  message  Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  pinnedBy User?   @relation(fields: [pinnedById], references: [id], onDelete: SetNull)
+
+  @@index([pinnedById])
+  @@map("pinned_messages")
+}
+
+/// Everything up to `lastReadMessageId` is read. No foreign key: it is a
+/// position in time, and stays valid when that message is removed.
+model ChannelReadState {
+  userId            String   @db.Uuid
+  channelId         String   @db.Uuid
+  lastReadMessageId String   @db.Uuid
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@id([userId, channelId])
+  @@index([channelId])
+  @@map("channel_read_states")
+}
+
+model LinkPreview {
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  /// SHA-256 of the normalized URL.
+  urlHash     Bytes    @unique @db.ByteA
+  url         String   @db.VarChar(2048)
+  title       String?  @db.VarChar(300)
+  description String?  @db.VarChar(500)
+  siteName    String?  @db.VarChar(100)
+  fetchedAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  messages MessageLinkPreview[]
+
+  @@index([fetchedAt])
+  @@map("link_previews")
+}
+
+model MessageLinkPreview {
+  messageId String @db.Uuid
+  previewId String @db.Uuid
+
+  message Message     @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  preview LinkPreview @relation(fields: [previewId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, previewId])
+  @@index([previewId])
+  @@map("message_link_previews")
+}
+
+// ─────────────────────────────── Files ───────────────────────────────
+
+enum FilePurpose {
+  AVATAR
+  SERVER_ICON
+  ATTACHMENT
+}
+
+enum FileStatus {
+  PENDING
+  READY
+}
+
+/// A stored object. Bytes live in S3. A rejected or abandoned upload is deleted.
+model StoredFile {
+  id           String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  ownerId      String      @db.Uuid
+  purpose      FilePurpose
+  status       FileStatus  @default(PENDING)
+  /// Generated. Never derived from the original name.
+  storageKey   String      @unique @db.VarChar(128)
+  originalName String      @db.VarChar(255)
+  mimeType     String      @db.VarChar(127)
+  sizeBytes    Int
+  width        Int?
+  height       Int?
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+  readyAt      DateTime?   @db.Timestamptz(3)
+
+  owner      User               @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  avatarOf   UserProfile?
+  iconOf     Server?
+  attachment MessageAttachment?
+
+  @@index([ownerId, status])
+  @@index([status, createdAt])
+  @@map("stored_files")
+}
+
+// ─────────────────────────────── Social ───────────────────────────────
+
+/// Pending requests only. Accepting or declining removes the row.
+model FriendRequest {
+  id         String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  senderId   String   @db.Uuid
+  receiverId String   @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  sender   User @relation("RequestSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("RequestReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, receiverId])
+  @@index([receiverId, createdAt])
+  @@map("friend_requests")
+}
+
+/// One row per pair, with userAId < userBId.
+model Friendship {
+  userAId   String   @db.Uuid
+  userBId   String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  userA User @relation("FriendA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB User @relation("FriendB", fields: [userBId], references: [id], onDelete: Cascade)
+
+  @@id([userAId, userBId])
+  @@index([userBId])
+  @@map("friendships")
+}
+
+model BlockedUser {
+  blockerId String   @db.Uuid
+  blockedId String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
+  @@map("blocked_users")
+}
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+model DirectConversation {
+  id            String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  type          ConversationType
+  /// DIRECT only: "<lower user id>:<higher user id>". Stops duplicates.
+  directKey     String?          @unique @db.VarChar(73)
+  name          String?          @db.VarChar(80)
+  ownerId       String?          @db.Uuid
+  createdAt     DateTime         @default(now()) @db.Timestamptz(3)
+  lastMessageAt DateTime?        @db.Timestamptz(3)
+
+  owner                User?                      @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  members              DirectConversationMember[]
+  messages             DirectMessage[]
+  calls                Call[]
+  notifications        Notification[]
+  notificationSettings NotificationSetting[]
+
+  @@index([ownerId])
+  @@map("direct_conversations")
+}
+
+model DirectConversationMember {
+  conversationId    String    @db.Uuid
+  userId            String    @db.Uuid
+  joinedAt          DateTime  @default(now()) @db.Timestamptz(3)
+  leftAt            DateTime? @db.Timestamptz(3)
+  hiddenAt          DateTime? @db.Timestamptz(3)
+  /// A position in time, as in ChannelReadState.
+  lastReadMessageId String?   @db.Uuid
+
+  conversation DirectConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@index([userId, leftAt])
+  @@map("direct_conversation_members")
+}
+
+// ──────────────────────────── Notifications ────────────────────────────
+
+enum NotificationType {
+  DIRECT_MESSAGE
+  MENTION
+  REPLY
+  FRIEND_REQUEST
+  FRIEND_ACCEPTED
+  SERVER_INVITATION
+  CALL_INVITATION
+  MISSED_CALL
+  MODERATION
+}
+
+/// Holds references, never message text. The client loads content it may see.
+model Notification {
+  id             String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId         String           @db.Uuid
+  type           NotificationType
+  actorId        String?          @db.Uuid
+  serverId       String?          @db.Uuid
+  channelId      String?          @db.Uuid
+  conversationId String?          @db.Uuid
+  messageId      String?          @db.Uuid
+  invitationId   String?          @db.Uuid
+  callId         String?          @db.Uuid
+  moderationId   String?          @db.Uuid
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  readAt         DateTime?        @db.Timestamptz(3)
+
+  user         User                @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  actor        User?               @relation("NotificationActor", fields: [actorId], references: [id], onDelete: Cascade)
+  server       Server?             @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  channel      Channel?            @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  conversation DirectConversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  message      Message?            @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  invitation   Invitation?         @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  call         Call?               @relation(fields: [callId], references: [id], onDelete: Cascade)
+  moderation   ModerationLog?      @relation(fields: [moderationId], references: [id], onDelete: Cascade)
+
+  @@index([userId, id(sort: Desc)])
+  @@index([actorId])
+  @@index([serverId])
+  @@index([channelId])
+  @@index([conversationId])
+  @@index([messageId])
+  @@index([invitationId])
+  @@index([callId])
+  @@index([moderationId])
+  @@map("notifications")
+}
+
+enum NotificationLevel {
+  ALL
+  MENTIONS
+  NONE
+}
+
+/// An override for exactly one server, channel or conversation.
+model NotificationSetting {
+  id             String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId         String            @db.Uuid
+  serverId       String?           @db.Uuid
+  channelId      String?           @db.Uuid
+  conversationId String?           @db.Uuid
+  level          NotificationLevel
+  mutedUntil     DateTime?         @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @db.Timestamptz(3)
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  server       Server?             @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  channel      Channel?            @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  conversation DirectConversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, serverId])
+  @@unique([userId, channelId])
+  @@unique([userId, conversationId])
+  @@index([serverId])
+  @@index([channelId])
+  @@index([conversationId])
+  @@map("notification_settings")
+}
+
+// ──────────────────────── Moderation and audit ────────────────────────
+
+enum ReportTarget {
+  USER
+  MESSAGE
+  SERVER
+}
+
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  HATE
+  SEXUAL_CONTENT
+  VIOLENCE
+  SELF_HARM
+  ILLEGAL
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+model Report {
+  id             String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  reporterId     String       @db.Uuid
+  targetType     ReportTarget
+  targetUserId   String?      @db.Uuid
+  targetServerId String?      @db.Uuid
+  messageId      String?      @db.Uuid
+  reason         ReportReason
+  details        String?      @db.VarChar(1000)
+  /// The reported text as it was, so deleting the message does not hide it.
+  snapshot       String?      @db.VarChar(4000)
+  status         ReportStatus @default(OPEN)
+  resolvedById   String?      @db.Uuid
+  resolution     String?      @db.VarChar(1000)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  resolvedAt     DateTime?    @db.Timestamptz(3)
+
+  reporter     User     @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  targetUser   User?    @relation("ReportedUser", fields: [targetUserId], references: [id], onDelete: SetNull)
+  targetServer Server?  @relation(fields: [targetServerId], references: [id], onDelete: SetNull)
+  message      Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  resolvedBy   User?    @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([status, id])
+  @@index([targetServerId, status])
+  @@index([targetUserId])
+  @@index([messageId])
+  @@index([reporterId])
+  @@index([resolvedById])
+  @@map("reports")
+}
+
+enum ModerationAction {
+  MEMBER_KICKED
+  MEMBER_BANNED
+  MEMBER_UNBANNED
+  MEMBER_ROLES_CHANGED
+  MEMBER_DISCONNECTED
+  MEMBER_SERVER_MUTED
+  MESSAGE_REMOVED
+  ROLE_CREATED
+  ROLE_UPDATED
+  ROLE_DELETED
+  CHANNEL_CREATED
+  CHANNEL_UPDATED
+  CHANNEL_DELETED
+  CHANNEL_PERMISSIONS_CHANGED
+  INVITATION_REVOKED
+  SERVER_UPDATED
+  OWNERSHIP_TRANSFERRED
+  REPORT_RESOLVED
+  USER_SUSPENDED
+  USER_REINSTATED
+  SERVER_REMOVED
+}
+
+/// What moderators did. Append-only. Platform actions have no server.
+model ModerationLog {
+  id           String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  serverId     String?          @db.Uuid
+  actorId      String?          @db.Uuid
+  action       ModerationAction
+  targetUserId String?          @db.Uuid
+  channelId    String?          @db.Uuid
+  reason       String?          @db.VarChar(500)
+  /// Names and before/after values at the time, for display.
+  details      Json?
+  createdAt    DateTime         @default(now()) @db.Timestamptz(3)
+
+  server        Server?        @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  actor         User?          @relation("ModerationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  targetUser    User?          @relation("ModerationTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+  channel       Channel?       @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  notifications Notification[]
+
+  @@index([serverId, id(sort: Desc)])
+  @@index([actorId])
+  @@index([targetUserId])
+  @@index([channelId])
+  @@map("moderation_logs")
+}
+
+/// Security events on accounts. Append-only.
+model AuditLog {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId    String?  @db.Uuid
+  event     String   @db.VarChar(64)
+  ipAddress String?  @db.Inet
+  metadata  Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, id(sort: Desc)])
+  @@index([event, id(sort: Desc)])
+  @@map("audit_logs")
+}
+
+// ─────────────────────────────── Calls ───────────────────────────────
+
+enum CallStatus {
+  RINGING
+  ACTIVE
+  ENDED
+}
+
+enum CallParticipantState {
+  INVITED
+  JOINED
+  LEFT
+  DECLINED
+}
+
+/// A call in a conversation. Voice channels need no row: their occupancy is
+/// ephemeral and lives in Redis.
+model Call {
+  id             String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  conversationId String     @db.Uuid
+  startedById    String     @db.Uuid
+  status         CallStatus @default(RINGING)
+  createdAt      DateTime   @default(now()) @db.Timestamptz(3)
+  answeredAt     DateTime?  @db.Timestamptz(3)
+  endedAt        DateTime?  @db.Timestamptz(3)
+
+  conversation  DirectConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  startedBy     User               @relation(fields: [startedById], references: [id], onDelete: Cascade)
+  participants  CallParticipant[]
+  notifications Notification[]
+
+  @@index([conversationId, id(sort: Desc)])
+  @@index([startedById])
+  @@map("calls")
+}
+
+model CallParticipant {
+  callId   String               @db.Uuid
+  userId   String               @db.Uuid
+  state    CallParticipantState @default(INVITED)
+  joinedAt DateTime?            @db.Timestamptz(3)
+  leftAt   DateTime?            @db.Timestamptz(3)
+
+  call Call @relation(fields: [callId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([callId, userId])
+  @@index([userId])
+  @@map("call_participants")
+}

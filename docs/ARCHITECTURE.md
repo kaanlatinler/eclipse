@@ -1,0 +1,121 @@
+# Architecture
+
+## System
+
+```
+ Eclipse desktop (Electron)
+ ┌───────────────────────────────┐
+ │ renderer (React, sandboxed)   │──── REST + Socket.IO ───┐
+ │   access token in memory      │                         │
+ │   LiveKit client SDK          │──── WebRTC ──────┐      │
+ ├───────────────────────────────┤                  │      │
+ │ main process                  │──── /auth ───────┼──────┤
+ │   refresh token (OS keychain) │                  │      ▼
+ └───────────────────────────────┘                  │   Nginx (TLS)
+          │ signed PUT/GET                          │      │
+          ▼                                         ▼      ▼
+   S3-compatible storage ◄──── verify ────  LiveKit SFU   API (NestJS)  ×N
+                                            + TURN  │      │       │
+                                               ▲    └─webhooks─►   │
+                                               └── room control ───┤
+                                                                   ▼
+                                                        PostgreSQL   Redis
+```
+
+- **API** is a modular monolith. It is stateless, so it scales by adding instances. PostgreSQL is the source of truth.
+- **Redis** holds what can be lost: presence, voice occupancy, rate-limit counters, the session cache and the Socket.IO adapter.
+- **LiveKit** carries all audio and video. The API issues tokens and controls rooms, and never touches media.
+- **Object storage** holds files. Clients transfer bytes directly with short-lived signed URLs.
+
+## Repository
+
+```
+apps/api            NestJS backend and Prisma schema
+apps/desktop        Electron main, preload and React renderer
+packages/shared     Zod contracts, event names, permission evaluation (used by both apps)
+packages/config     Shared TypeScript, ESLint and Prettier configuration
+infra/              docker, nginx, livekit
+docs/
+```
+
+`packages/shared` is the only code both apps import. It has no I/O and depends only on Zod.
+
+## Backend modules
+
+Each module owns its tables. Another module reads or writes them only through the owner's exported service.
+
+| Module | Owns |
+| --- | --- |
+| `auth` | Credentials, sessions, refresh tokens, devices, email tokens, throttling |
+| `users` | Users, profiles, settings, search |
+| `social` | Friend requests, friendships, blocks, and the one `SocialPolicy` that decides who may contact whom |
+| `servers` | Servers, members, bans, invitations |
+| `permissions` | Roles, role permissions, channel overrides, and `PermissionService` |
+| `channels` | Channels, categories, ordering |
+| `messaging` | Messages, reactions, pins, mentions, read state, link previews, for channels and conversations |
+| `conversations` | Direct and group conversations and their members |
+| `files` | Upload lifecycle, signed URLs, quotas |
+| `media` | LiveKit tokens, voice state, calls, webhooks |
+| `notifications` | Notifications and delivery preferences |
+| `moderation` | Reports, moderation log, platform administration |
+| `audit` | Security audit log |
+| `realtime` | Socket.IO gateway, room membership, event publishing |
+| `mail`, `health` | Email transport, liveness and readiness |
+
+Domain modules never use Socket.IO directly. They call `RealtimePublisher` after their transaction commits, so a rolled-back write is never broadcast.
+
+## Decisions
+
+| # | Decision | Reason |
+| --- | --- | --- |
+| 1 | Node 24 LTS everywhere | NestJS 12 is ESM-only, and Jest can load it only on Node 24.9 or later |
+| 2 | TypeScript 6.0, not 7 | `typescript-eslint` and `ts-jest` do not support 7 yet |
+| 3 | Prisma 7.10, not 8 | Prisma 8 has just been released, changes the migration format, and has known gaps. Version 7 still gets fixes |
+| 4 | PostgreSQL 18 | Built-in `uuidv7()` gives time-ordered IDs from one clock, whichever API instance handles the write |
+| 5 | Zod contracts in `packages/shared`, validated by Nest's standard-schema pipe | One definition for validation and client types, and no `class-validator` |
+| 6 | No cookies. The refresh token stays in the Electron main process | The client is a desktop app on a custom origin. Without ambient credentials, CSRF has nothing to ride on. See SECURITY.md |
+| 7 | LiveKit's embedded TURN server | Its credentials are issued per participant by LiveKit. A separate coturn stays possible through `rtc.turn_servers` |
+| 8 | SeaweedFS for local S3 | MinIO no longer publishes community images. Production can use any S3-compatible provider |
+| 9 | `Message` is the single message table, `DirectMessage` its subtype | Replies, reactions, attachments and pins have one implementation for channels and conversations |
+| 10 | Owner is `Server.ownerId`, not a role row | There is exactly one owner, transfer is one atomic update, and a role edit can never touch it |
+| 11 | Two permissions beyond the brief: `VIEW_CHANNEL` and `ADMINISTRATOR` | Private channels need the first. The second makes the Administrator role immune to channel overrides, so admins cannot be locked out |
+| 12 | Group calls run in group conversations. Voice channels are always-open rooms | A call has ringing, invitations and an end. A voice channel has only occupants |
+| 13 | pnpm workspaces, no build orchestrator | Four packages do not justify one |
+
+## Real time
+
+One Socket.IO connection per client, authenticated in the handshake with the access token.
+
+Rooms: `user:<id>`, `session:<id>`, `server:<id>`, `channel:<id>`, `conversation:<id>`.
+
+- Only the server puts a socket in a room, after `PermissionService` or conversation membership allows it. Clients never name a room to join.
+- `server:<id>` carries only what every member may see. Anything about a channel goes to `channel:<id>`.
+- When roles, overrides, membership or blocks change, `realtime` recomputes the rooms of the affected users before the change is announced.
+- Revoking a session disconnects `session:<id>` on every instance through the Redis adapter.
+- Messages are created over REST and announced over the socket. After a reconnect the client refetches from its newest known message ID, so a missed event is recovered and not lost.
+
+## Media
+
+1. The client asks the API to join a voice channel or a call.
+2. The API checks access and returns a LiveKit token that lasts five minutes, for one room and one identity (`<userId>:<sessionId>`), with publish sources limited to what the user may use: microphone, camera, screen.
+3. The client connects to LiveKit. Signed LiveKit webhooks tell the API who is really in the room. Client claims are not used for occupancy.
+4. When a permission changes, or on a kick, ban or session revocation, the API updates or removes the participant through LiveKit's room service. LiveKit's `token_revocation` is enabled so a removed participant cannot rejoin with the old token.
+
+LiveKit nodes share Redis and scale horizontally. One room lives on one node.
+
+## Files
+
+1. The client declares name, type, size and purpose. The API checks permission, quota, extension and size, creates a `PENDING` file and returns a signed `PUT` bound to that size, type and generated key.
+2. The client uploads, then calls complete.
+3. The API reads the stored object's size and leading bytes. A mismatch between content, declared type and extension deletes the object.
+4. Only a `READY` file owned by the sender can be attached. Downloads need access to the message, and return a signed URL that lasts minutes.
+
+## Desktop
+
+- **main**: windows, tray, deep links, updates, notifications, the refresh token, screen-source selection.
+- **preload**: a small typed bridge, one function per operation. Both sides validate with Zod.
+- **renderer**: served from `app://eclipse`. TanStack Query holds server state, Zustand holds UI and media state, and one socket module writes events into the query cache.
+
+## Deployment
+
+One host runs Nginx, API, PostgreSQL, Redis and LiveKit with Docker Compose. Only Nginx (443) and the LiveKit media and TURN ports are public. To grow: add API instances, move PostgreSQL and Redis to managed services, then add LiveKit nodes.
