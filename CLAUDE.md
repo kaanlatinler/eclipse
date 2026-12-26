@@ -13,4 +13,5 @@ Read `docs/STATUS.md` first for the current phase. Then read only what the task 
 - Publish real-time events after the transaction commits, to the narrowest room.
 - Never log tokens, passwords or message content. Never swallow an error.
 - No placeholder controls in the interface.
+- After a change run `pnpm lint`, `pnpm typecheck` and the tests of what you touched. Commands are in `docs/DEVELOPMENT.md`.
 - A feature is done when a test exercises it. Update `docs/STATUS.md` in the same change.

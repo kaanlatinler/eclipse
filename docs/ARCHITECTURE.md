@@ -113,7 +113,7 @@ LiveKit nodes share Redis and scale horizontally. One room lives on one node.
 ## Desktop
 
 - **main**: windows, tray, deep links, updates, notifications, the refresh token, screen-source selection.
-- **preload**: a small typed bridge, one function per operation. Both sides validate with Zod.
+- **preload**: a small typed bridge, one function per operation. The main process checks the sender and the arguments of every call.
 - **renderer**: served from `app://eclipse`. TanStack Query holds server state, Zustand holds UI and media state, and one socket module writes events into the query cache.
 
 ## Deployment

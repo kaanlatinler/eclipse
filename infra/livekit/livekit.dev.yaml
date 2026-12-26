@@ -1,0 +1,9 @@
+# Local development. The key pair comes from LIVEKIT_KEYS.
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+room:
+  # Rooms exist only when the API creates them.
+  auto_create: false
