@@ -21,7 +21,7 @@ export function Field({ label, hint, error, className, ...props }: FieldProps) {
         className={cn(
           'bg-penumbra border-line h-10 w-full rounded-lg border px-3 text-base select-text',
           'hover:border-muted/60 focus-visible:border-violet transition-colors focus-visible:outline-none',
-          error && 'border-flare',
+          error && 'border-flare hover:border-flare focus-visible:border-flare',
           className,
         )}
         aria-invalid={error !== undefined}
