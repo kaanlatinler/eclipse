@@ -17,6 +17,10 @@ const envSchema = z
       .pipe(z.array(z.string().regex(/^[a-z][a-z0-9+.-]*:\/\/[^/*\s]+$/i, 'not an origin')).min(1)),
     DATABASE_URL: postgresUrl,
     REDIS_URL: redisUrl,
+    /** Root of the keys that sign access tokens and protect emailed codes. */
+    AUTH_SECRET: z.string().min(43, 'needs at least 43 characters of random data'),
+    SMTP_URL: z.url({ protocol: /^smtps?$/ }),
+    MAIL_FROM: z.string().min(3),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
@@ -28,6 +32,13 @@ const envSchema = z
           message: 'needs a password of at least 24 characters in production',
         });
       }
+    }
+    if (!URL.parse(env.SMTP_URL)?.password) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMTP_URL'],
+        message: 'needs a user name and password in production',
+      });
     }
     if (env.ALLOWED_ORIGINS.some((origin) => origin.startsWith('http://'))) {
       ctx.addIssue({

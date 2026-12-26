@@ -15,8 +15,11 @@
   --color-moonlight: #ebe9f1;
   --color-muted: #a29eb0;
   --color-violet: #9583f5;
+  --color-violet-bright: #aa9bf8;
   --color-violet-deep: #6f5bd8;
   --color-corona: #f3cd8f;
+  --color-flare: #f08a80;
+  --color-black: #000;
 
   --font-sans: 'Schibsted Grotesk Variable', system-ui, sans-serif;
   --ease-orbit: cubic-bezier(0.32, 0.72, 0.24, 1);

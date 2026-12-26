@@ -1,8 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { type AppInfo, type EclipseBridge, IpcChannel } from '../shared/ipc.js';
+import { type EclipseBridge, IpcChannel } from '../shared/ipc.js';
 
 const bridge: EclipseBridge = {
-  getAppInfo: () => ipcRenderer.invoke(IpcChannel.getAppInfo) as Promise<AppInfo>,
+  getAppInfo: () => ipcRenderer.invoke(IpcChannel.getAppInfo),
+  signIn: (credentials) => ipcRenderer.invoke(IpcChannel.signIn, credentials),
+  signOut: () => ipcRenderer.invoke(IpcChannel.signOut),
+  getAccessToken: (options = { renew: false }) =>
+    ipcRenderer.invoke(IpcChannel.getAccessToken, options),
 };
 
 contextBridge.exposeInMainWorld('eclipse', bridge);

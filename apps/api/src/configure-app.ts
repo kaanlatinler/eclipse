@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import { ENV } from './config/config.module.js';
 import type { Env } from './config/env.js';
 import { ApiErrorFilter } from './http/api-error.filter.js';
+import { createValidationPipe } from './http/validation.pipe.js';
 
 /** Everything that shapes requests. Shared by `main.ts` and the integration tests. */
 export function configureApp(app: NestExpressApplication): Env {
@@ -20,6 +21,7 @@ export function configureApp(app: NestExpressApplication): Env {
     maxAge: 600,
   });
   app.setGlobalPrefix('v1', { exclude: ['health/live', 'health/ready'] });
+  app.useGlobalPipes(createValidationPipe());
   app.useGlobalFilters(new ApiErrorFilter());
   app.enableShutdownHooks();
   return env;
