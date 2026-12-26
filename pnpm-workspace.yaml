@@ -1,0 +1,32 @@
+packages:
+  - apps/*
+  - packages/*
+
+# One exact version per shared dependency.
+catalog:
+  '@types/jest': 30.0.0
+  '@types/node': 24.19.5
+  jest: 30.5.2
+  ts-jest: 29.4.15
+  typescript: 6.0.3
+  zod: 4.6.7
+
+# A release must be public for three days before it can be installed.
+minimumReleaseAge: 4320
+
+# Only these packages may run install scripts.
+onlyBuiltDependencies:
+  - '@prisma/engines'
+  - electron
+  - esbuild
+  - prisma
+ignoredBuiltDependencies:
+  - '@parcel/watcher'
+
+# Pin exact versions.
+savePrefix: ''
+
+# Patched versions of what the Prisma CLI brings in. Remove when Prisma updates.
+overrides:
+  effect: 3.22.1
+  mysql2: 3.26.1

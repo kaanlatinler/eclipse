@@ -1,0 +1,34 @@
+{
+  "name": "eclipse",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=24.9.0 <25"
+  },
+  "scripts": {
+    "setup": "node scripts/setup-dev.mjs",
+    "services:up": "docker compose --env-file .env -f infra/docker/compose.dev.yml up -d --wait",
+    "services:down": "docker compose --env-file .env -f infra/docker/compose.dev.yml down",
+    "db:migrate": "pnpm --filter @eclipse/api db:migrate",
+    "dev:api": "pnpm --filter @eclipse/shared build && pnpm --filter @eclipse/api dev",
+    "dev:desktop": "pnpm --filter @eclipse/shared build && pnpm --filter @eclipse/desktop dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter @eclipse/desktop test:e2e"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.1",
+    "prettier": "3.10.3",
+    "typescript": "catalog:",
+    "typescript-eslint": "8.77.0"
+  }
+}

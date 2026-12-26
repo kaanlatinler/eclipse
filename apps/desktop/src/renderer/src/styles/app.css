@@ -1,0 +1,35 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/schibsted-grotesk';
+
+/*
+ * Eclipse: one body passing in front of another. Surfaces are the shadow, text is
+ * moonlight, violet is for actions. Corona, the warm light at the edge, means one
+ * thing only: something is live right now.
+ */
+@theme {
+  --color-*: initial;
+  --color-umbra: #17161b;
+  --color-penumbra: #1f1e25;
+  --color-raised: #292831;
+  --color-line: #383642;
+  --color-moonlight: #ebe9f1;
+  --color-muted: #a29eb0;
+  --color-violet: #9583f5;
+  --color-violet-deep: #6f5bd8;
+  --color-corona: #f3cd8f;
+
+  --font-sans: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  --ease-orbit: cubic-bezier(0.32, 0.72, 0.24, 1);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-umbra text-moonlight font-sans text-sm antialiased select-none;
+  }
+  :focus-visible {
+    @apply outline-violet outline-2 outline-offset-2;
+  }
+}

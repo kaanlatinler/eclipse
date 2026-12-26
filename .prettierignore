@@ -1,0 +1,9 @@
+pnpm-lock.yaml
+**/dist
+**/out
+**/release
+**/coverage
+**/generated
+apps/api/prisma/migrations
+docs
+*.md

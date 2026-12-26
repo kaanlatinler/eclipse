@@ -1,0 +1,45 @@
+{
+  "name": "@eclipse/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:generate": "prisma generate",
+    "db:migrate": "node --env-file-if-exists=../../.env node_modules/prisma/build/index.js migrate deploy",
+    "build": "prisma generate && tsc -p tsconfig.build.json",
+    "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit",
+    "dev": "prisma generate && tsc -p tsconfig.build.json && concurrently -k -n tsc,api \"tsc -p tsconfig.build.json -w --preserveWatchOutput\" \"node --watch --env-file=../../.env dist/main.js\"",
+    "start": "node dist/main.js",
+    "test": "node --env-file-if-exists=../../.env --experimental-vm-modules node_modules/jest/bin/jest.js"
+  },
+  "dependencies": {
+    "@eclipse/shared": "workspace:*",
+    "@nestjs/common": "12.7.6",
+    "@nestjs/core": "12.7.6",
+    "@nestjs/platform-express": "12.7.6",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "helmet": "9.0.0",
+    "ioredis": "6.2.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "3.1197.0",
+    "@aws-sdk/s3-request-presigner": "3.1197.0",
+    "@eclipse/config": "workspace:*",
+    "@nestjs/testing": "12.7.6",
+    "@types/express": "5.0.6",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "@types/supertest": "7.2.1",
+    "concurrently": "10.1.0",
+    "jest": "catalog:",
+    "livekit-server-sdk": "2.21.0",
+    "prisma": "7.10.1",
+    "supertest": "7.3.2",
+    "ts-jest": "catalog:",
+    "typescript": "catalog:"
+  }
+}

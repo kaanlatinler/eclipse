@@ -6,6 +6,7 @@ Eclipse is under active development and is not ready for use. [docs/STATUS.md](d
 
 | Read | For |
 | --- | --- |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Setup, commands, tests |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the system fits together, and why |
 | [docs/SECURITY.md](docs/SECURITY.md) | Trust boundaries, threat model, security controls |
 | [docs/DATABASE.md](docs/DATABASE.md) | Data model and integrity rules |

@@ -1,0 +1,58 @@
+# Development
+
+## Requirements
+
+Node 24.9 or later within 24, pnpm 10.28 (`corepack enable`), and Docker with Compose. On Windows, use Docker Desktop.
+
+## First run
+
+```sh
+pnpm install
+pnpm run setup          # creates .env with random local secrets
+pnpm services:up        # PostgreSQL, Redis, S3 storage, LiveKit
+pnpm db:migrate
+pnpm dev:api            # http://127.0.0.1:4000
+pnpm dev:desktop        # in a second terminal
+```
+
+The first `services:up` takes about a minute, because storage needs time before it accepts writes.
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `pnpm lint`, `pnpm format` | ESLint and Prettier |
+| `pnpm typecheck` | TypeScript in every package |
+| `pnpm build` | Shared package, API, desktop |
+| `pnpm test` | API unit and integration tests. Needs the services running and migrated |
+| `pnpm test:e2e` | Desktop end-to-end tests. Needs the services and `pnpm build`, and port 4000 free. On Linux without a display use `xvfb-run -a` |
+| `pnpm services:down` | Stop the services and keep their data |
+
+The end-to-end tests run with Chromium's sandbox on, so they do not run as root. If Linux refuses to start the sandbox:
+
+```sh
+sudo chown root apps/desktop/node_modules/electron/dist/chrome-sandbox
+sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
+```
+
+## Environment variables
+
+`.env.example` lists them all with local values. The API validates its own at start and names what is wrong.
+
+| Variable | Used by | Meaning |
+| --- | --- | --- |
+| `NODE_ENV` | API | `development`, `test` or `production`. Production enforces strong passwords and https origins |
+| `API_HOST`, `API_PORT` | API | Listen address |
+| `TRUSTED_PROXY_HOPS` | API | Number of reverse proxies in front. Must be exact, or client addresses are wrong |
+| `ALLOWED_ORIGINS` | API | Exact origins that may call the API |
+| `DATABASE_URL`, `REDIS_URL` | API | Connection strings |
+| `S3_*`, `LIVEKIT_*` | Tests, later the API | Storage and media access |
+| `ECLIPSE_API_URL` | Desktop build | Fixed into the build. Must be https unless it is a loopback address |
+
+## Database changes
+
+Edit `apps/api/prisma/schema.prisma`, then in `apps/api` create the migration with `node --env-file=../../.env node_modules/prisma/build/index.js migrate dev --create-only --name <name>`. Read the SQL, add any constraint Prisma cannot express, and run `pnpm db:migrate`.
+
+## Dependencies
+
+Versions are exact. pnpm refuses a release younger than three days, and runs install scripts only for the packages listed in `pnpm-workspace.yaml`.
