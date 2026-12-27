@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ChangeDesktopSettings, DesktopSettings } from '../../../shared/desktop.js';
 import type { AppInfo, UpdateState } from '../../../shared/ipc.js';
+import { ShortcutList } from './shortcut-list.js';
 import { Button } from '../components/button.js';
 import { Loadable } from '../components/loadable.js';
 import { Section } from '../components/section.js';
@@ -16,6 +17,7 @@ const settingsQuery = {
 /** How Eclipse behaves on this computer. */
 export function DesktopSection({ info }: { info: AppInfo }) {
   const queryClient = useQueryClient();
+  const [showsKeys, setShowsKeys] = useState(false);
   const settings = useQuery(settingsQuery);
   const change = useMutation({
     mutationFn: (body: ChangeDesktopSettings) => window.eclipse.changeDesktopSettings(body),
@@ -76,6 +78,14 @@ export function DesktopSection({ info }: { info: AppInfo }) {
                 </p>
               )}
             </div>
+            <Button
+              variant="link"
+              onClick={() => {
+                setShowsKeys(true);
+              }}
+            >
+              All keyboard shortcuts
+            </Button>
             {change.isError && (
               <p role="alert" className="text-flare">
                 Your choice was not saved.
@@ -85,6 +95,13 @@ export function DesktopSection({ info }: { info: AppInfo }) {
           </div>
         )}
       </Loadable>
+      {showsKeys && (
+        <ShortcutList
+          onClose={() => {
+            setShowsKeys(false);
+          }}
+        />
+      )}
     </Section>
   );
 }

@@ -30,7 +30,8 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 | | |
 | --- | --- |
 | `GET /users/me`, `PATCH /users/me/profile` | Display name, bio, color, custom status |
-| `GET · PATCH /users/me/settings` | Chosen presence, four privacy settings, desktop notifications |
+| `PUT /users/me/avatar` | `fileId` of an uploaded picture, or null |
+| `GET · PATCH /users/me/settings` | Chosen presence, four privacy settings, desktop notifications, density, and whether the first steps are done |
 | `GET /users/:id` | A person as their privacy settings show them to you, and what you can do with them |
 | `GET /users/search?q=` | Beginning of a name. Only friends, people you talk to and people from your servers |
 | `GET /friends`, `DELETE /friends/:userId` | Friends with their presence, open requests and blocked people in one answer |
@@ -50,9 +51,11 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 | | |
 | --- | --- |
 | `GET /servers`, `POST /servers`, `GET · PATCH /servers/:id` | One server comes with its roles, the channels you can see, and your permissions |
+| `PUT /servers/:id/icon` | The same as for an avatar, with `MANAGE_SERVER` |
+| `GET /channels` | Every channel you can go to, in all your servers, to find one by name |
 | `POST /servers/:id/transfer`, `POST /servers/:id/delete` | Need the current password |
 | `POST /servers/:id/leave` | |
-| `GET /servers/:id/members?q=`, `PATCH · DELETE /servers/:id/members/:userId` | Delete kicks |
+| `GET /servers/:id/members?q=`, `PATCH · DELETE /servers/:id/members/:userId` | With presence, as far as you may see it. Delete kicks |
 | `GET /servers/:id/bans`, `PUT · DELETE /servers/:id/bans/:userId` | |
 | `GET · POST /servers/:id/invitations`, `DELETE /servers/:id/invitations/:id` | |
 | `GET /invitations/:code`, `POST /invitations/:code/accept`, `POST /invitations/:code/send` | Preview, join, put it in front of somebody who takes messages from you |
@@ -79,7 +82,8 @@ A place is a channel or a conversation. Their IDs are unique together, so messag
 ### files, media, notifications
 | | |
 | --- | --- |
-| `POST /files`, `POST /files/:id/complete`, `GET /files/:id/url`, `DELETE /files/:id` | Signed upload, verification, signed download |
+| `POST /files`, `POST /files/:id/complete`, `GET /files/:id/url`, `DELETE /files/:id` | Signed upload, verification, signed download. `purpose` is `ATTACHMENT`, `AVATAR` or `SERVER_ICON` |
+| `POST /files/pictures` | URLs for up to 100 pictures of people and servers at once |
 | `GET /servers/:id/voice` | Who is in the voice channels you can see |
 | `POST /channels/:id/voice` | Join. Returns the address of LiveKit and a token for it |
 | `DELETE /channels/:id/voice/:userId` | Take somebody below you out, with `MANAGE_MEMBERS` |

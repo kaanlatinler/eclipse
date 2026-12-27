@@ -65,7 +65,7 @@ An ID the caller may not see returns 404, the same as one that does not exist.
 - In a server or group that both are in, the one who blocked hears nothing of the other: no notification, no unread count, and the app folds the messages away. Nobody can put the two into a new group together.
 - Only the owner of a group adds people, so nobody can bring back whom the owner removed.
 - A refusal says the same for a block, a privacy setting and an account that does not exist, so nobody learns which it was. The person who was blocked gets no event unless they lose a friendship or a request by it, and mentions and search look as before. What remains: somebody who can no longer write can guess why, and a third person who may write to both notices that the two cannot be put into one group.
-- Each person decides who can ask for friendship, start a conversation, see their presence and see their profile: everyone, people from shared servers, friends or nobody. Whoever is invisible looks offline everywhere.
+- Each person decides who can ask for friendship, start a conversation, see their presence and see their profile: everyone, people from shared servers, friends or nobody. Whoever is invisible looks offline everywhere. The list of members of a server follows the same settings.
 - Notifications hold no text. The beginning of a message is read when somebody asks for the list, and only if they can still see it. Conversations create no notifications at all, only unread counts.
 - Whoever is added to a group sees its history. The app says so before.
 
@@ -92,6 +92,8 @@ Platform administrators are a separate flag, set only from the server's command 
 - A file can be downloaded by whoever can see its message, with a URL that lasts ten minutes. Losing access therefore takes up to ten minutes for a URL somebody already has. Deleting the message deletes the file at once.
 - Size per file and storage per person are limited. A deleted file counts until its upload URL has ended, because the space could be filled again until then.
 - Object keys are random. The original name is only metadata, returned through `Content-Disposition: attachment`.
+- Pictures of people and servers are PNG files of exactly 256 by 256 pixels and at most 300 KB. The app makes them from whatever the person chooses, which also drops hidden data such as the place a photo was taken. The API reads the size from the file itself, so nobody can make others decode a huge picture.
+- Such a picture is fetched by its ID, by anybody signed in who has it. IDs come only with the person or server. A URL lasts an hour, and ends at once when the picture is replaced. Attachments are never given out this way.
 - The bucket is private. Signed URLs fix the content type, and always say download.
 
 ## Link previews (SSRF)
@@ -108,8 +110,10 @@ Only `http` and `https` on ports 80 and 443. Every address of the host must be p
 - Files are saved through one IPC call that accepts only URLs of the configured bucket.
 - Screen sharing: the main process lists sources and remembers what it offered. It accepts only an ID from that list, once, and the recording has to begin within ten seconds. Without a choice every request to record the screen is refused, and one choice is good for one recording. What remains: if somebody else's code ran inside the page, it could see the small pictures of the windows, and use the one permission after a choice for another window, because Chromium does not tell the main process which one an old-style request names. The CSP and the sandbox are there to keep such code out.
 - Message content is rendered as React nodes from a parser. `dangerouslySetInnerHTML` is banned by lint.
-- Deep links are parsed against a fixed set of routes, and never act without a click.
-- Updates: signed packages over HTTPS.
+- A link such as `eclipse://invite/<code>` is accepted only in exactly that form. It shows the invitation, and joining takes a click.
+- Settings of the computer (tray, start at login, mute key) are changed through one IPC call with a fixed shape, and only an F key or a combination can become a global shortcut.
+- If the interface crashes, the main process loads it again. Crash reports stay on the computer and are never sent.
+- Updates come only from the https address that was fixed into the build. The updater checks the SHA-512 of the package, and on Windows and macOS also the signature, if the installed copy is signed. **An unsigned build trusts whoever controls that address**, so publish updates only for signed builds.
 
 ## Threats and tests
 
