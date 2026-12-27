@@ -34,6 +34,7 @@ The tests give each app a made-up camera and microphone. To try calls alone, run
 | `pnpm build` | Shared package, API, desktop |
 | `pnpm test` | API unit and integration tests. Needs the services running and migrated |
 | `pnpm test:e2e` | Desktop end-to-end tests. Needs the services and `pnpm build`, and port 4000 free. On Linux without a display, run them through `apps/desktop/e2e/with-display.sh`, which needs `xvfb`, `openbox` and `xdotool` |
+| `pnpm --filter @eclipse/api perf` | Measures the API against a database of its own, `eclipse_perf`, with 20,000 people and 2.3 million messages. Filling it the first time takes about four minutes. `--only=<text>` runs some of the measurements, `--fresh` fills it again. Needs `pnpm build` |
 | `pnpm admin grant <username>` | Makes somebody an administrator of the platform. `revoke` takes it back, `list` shows them. Needs `pnpm build`. The app shows it after a restart |
 | `pnpm services:down` | Stop the services and keep their data |
 
@@ -46,6 +47,8 @@ sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
 
 On Linux the tests use the desktop keyring when there is one. Without one they check that the session is not saved.
 
+CI runs all tests on Linux, Windows and macOS, and builds the installers on the last two. Those machines cannot run Linux containers, so `scripts/native-services.mjs` starts the same services there without Docker. It is meant for a machine that is thrown away afterwards.
+
 ## Environment variables
 
 `.env.example` lists them all with local values. The API validates its own at start and names what is wrong.
@@ -57,6 +60,7 @@ On Linux the tests use the desktop keyring when there is one. Without one they c
 | `TRUSTED_PROXY_HOPS` | API | Number of reverse proxies in front. Must be exact, or client addresses are wrong. Required in production |
 | `ALLOWED_ORIGINS` | API | Exact origins that may call the API |
 | `DATABASE_URL`, `REDIS_URL` | API | Connection strings |
+| `DATABASE_CONNECTIONS` | API | At most this many for each instance, 20 by default. All instances together have to stay below `max_connections` of PostgreSQL, which is 100 by default |
 | `AUTH_SECRET` | API | At least 43 random characters. Signs access tokens and protects emailed codes. Changing it ends every access token and code, not sessions |
 | `SMTP_URL`, `MAIL_FROM` | API | Outgoing mail |
 | `S3_*` | API | Object storage. Clients use the same endpoint, so it has to be reachable for them, and it has to allow `PUT` from the app's origin (CORS). Outside production the API creates the bucket |
@@ -82,3 +86,5 @@ Edit `apps/api/prisma/schema.prisma`, then in `apps/api` create the migration wi
 ## Dependencies
 
 Versions are exact. pnpm refuses a release younger than three days, and runs install scripts only for the packages listed in `pnpm-workspace.yaml`.
+
+`pnpm audit` still reports `glob` and `minimatch` as moderate. Jest brings them in and gives them only our own patterns, and it does not work with the repaired major versions. Nothing of it is in the app or the API.

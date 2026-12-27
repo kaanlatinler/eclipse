@@ -28,7 +28,7 @@ import { RoomsService } from '../src/media/rooms.service.js';
 import { RedisService } from '../src/redis/redis.service.js';
 import { createTestApp } from './create-test-app.js';
 import { Listener } from './listener.js';
-import { idOf, Person } from './person.js';
+import { idOf, PASSWORD, Person } from './person.js';
 import { createServer } from './server-setup.js';
 
 /** With real participants, on the local LiveKit. */
@@ -124,6 +124,25 @@ describe('voice channels', () => {
     const channel: Channel = await server.addChannel({ type: 'VOICE', name: 'lounge', ...body });
     return { ...server, channel, voice: `/channels/${channel.id}/voice` };
   }
+
+  it('takes somebody out who is suspended, for good', async () => {
+    const { owner, id, addMember, voice, channel } = await voiceServer();
+    const [target, admin] = [await addMember(), await join()];
+    await app
+      .get(PrismaService)
+      .user.update({ where: { id: idOf(admin) }, data: { platformRole: 'ADMIN' } });
+    const room = await enter(target, voice);
+    await look(channel);
+    await eventually(async () => (await inside(owner, id)).length === 1, 'nobody is listed');
+    await admin
+      .send('post', `/admin/users/${idOf(target)}/suspend`, {
+        reason: 'Threats',
+        currentPassword: PASSWORD,
+      })
+      .expect(204);
+    await eventually(() => !room.isConnected, 'they are still in the room');
+    await isEmpty(owner, id, channel);
+  });
 
   it('tells what it found even if the instance stops meanwhile', async () => {
     const { owner, id, addMember, voice, channel } = await voiceServer();

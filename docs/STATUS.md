@@ -1,6 +1,6 @@
 # Status
 
-**Current phase: 8, reports, moderation and administration. Testing, profiling and a review of the whole system come next.**
+**Current phase: 9, tests on every system, speed, and a security review of the whole. The production release comes next.**
 
 A feature is marked done only after a test has exercised it, not when its code exists.
 
@@ -14,9 +14,9 @@ A feature is marked done only after a test has exercised it, not when its code e
 | 5 | Friends, blocks, direct and group conversations, notifications | Done |
 | 6 | Voice, video, group calls, screen sharing, tested with several real clients | Done |
 | 7 | Complete desktop interface and native integration | Done |
-| 8 | Reports, moderation, administration | In review |
-| 9 | Full test suite, security review, profiling, platform checks | Next |
-| 10 | Production Compose, installers, updates, backup and restore drill | |
+| 8 | Reports, moderation, administration | Done |
+| 9 | Full test suite, security review, profiling, platform checks | In review |
+| 10 | Production Compose, installers, updates, backup and restore drill | Next |
 
 From phase 2 on, each phase ships its own screens, so the app is usable end to end throughout. Phase 7 completes and polishes them.
 
@@ -51,6 +51,9 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Four people in four running apps: reporting a message to the moderators and past them, handling both, a notification of the deleted message, suspending somebody who is out at once, and deleting a server. The command that makes somebody an administrator.
 - Updating, by hand on Linux: an installed AppImage found the next version on a local server, loaded it, replaced itself and started again.
 - Not yet run on Windows or macOS. Installers for them are configured but not built. The deb is built but not installed anywhere.
+
+- Under load, on one machine with 20,000 people and 2.3 million messages: every list and search, sending, 300 connections at once, and deleting a server with half a million messages. The numbers are in [ARCHITECTURE.md](ARCHITECTURE.md). In the app: scrolling through thousands of messages without growing or jumping.
+- One person asking for too much at once, searching too often, and an API instance that stops while it looks at a voice room.
 
 ## Known limitations
 

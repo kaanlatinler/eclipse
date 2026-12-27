@@ -573,10 +573,15 @@ describe('accounts', () => {
 
     it('limits how much one person asks for at once, and nobody else', async () => {
       const [kaan, other] = await Promise.all([person().join(), person().join()]);
-      const answers = await Promise.all(
-        Array.from({ length: 300 }, () => kaan.send('get', '/users/me')),
-      );
-      const counts = Map.groupBy(answers, ({ status }) => status);
+      const statuses: number[] = [];
+      // Each opens a connection of its own, and Windows refuses more than 200 at once.
+      for (let round = 0; round < 4; round++) {
+        const answers = await Promise.all(
+          Array.from({ length: 100 }, () => kaan.send('get', '/users/me')),
+        );
+        statuses.push(...answers.map(({ status }) => status));
+      }
+      const counts = Map.groupBy(statuses, (status) => status);
       expect([...counts.keys()].sort()).toEqual([200, 429]);
       expect(counts.get(200)?.length).toBeGreaterThanOrEqual(200);
       await other.send('get', '/users/me').expect(200);

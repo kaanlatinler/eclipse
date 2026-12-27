@@ -1,5 +1,5 @@
 /**
- * Measures the API against a large, made-up community: `pnpm perf`. See docs/DEVELOPMENT.md.
+ * Measures the API against a large, made-up community: `pnpm --filter @eclipse/api perf`. See docs/DEVELOPMENT.md.
  * It makes a database of its own, eclipse_perf, next to the one in DATABASE_URL.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -46,12 +46,15 @@ async function query(connectionString, sql, values) {
 
 async function prepare() {
   const [exists] = await query(main, `SELECT 1 FROM pg_database WHERE datname = 'eclipse_perf'`);
-  if (exists && !process.argv.includes('--fresh')) return;
-  await query(main, 'DROP DATABASE IF EXISTS eclipse_perf');
-  await query(main, 'CREATE DATABASE eclipse_perf');
+  const fill = !exists || process.argv.includes('--fresh');
+  if (fill) {
+    await query(main, 'DROP DATABASE IF EXISTS eclipse_perf');
+    await query(main, 'CREATE DATABASE eclipse_perf');
+  }
   const prisma = ['node_modules/prisma/build/index.js', 'migrate', 'deploy'];
   const migrated = spawnSync(process.execPath, prisma, { cwd: folder, env, stdio: 'inherit' });
   if (migrated.status !== 0) throw new Error('The migrations failed');
+  if (!fill) return;
   console.log('Writing 2.3 million messages, which takes a few minutes');
   const client = new pg.Client({ connectionString: url.href });
   await client.connect();

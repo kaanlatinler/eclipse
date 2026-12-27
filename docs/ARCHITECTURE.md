@@ -61,6 +61,7 @@ Each module owns its tables. Another module reads or writes them only through th
 | `notifications` | Notifications and delivery preferences |
 | `moderation` | Reports, moderation log, platform administration |
 | `audit` | Security audit log |
+| `removal` | No tables. Has the owners of deleted servers and channels erase what was in them, little by little |
 | `realtime` | Socket.IO gateway, room membership, event publishing |
 | `mail`, `health` | Email transport, liveness and readiness |
 
@@ -128,8 +129,12 @@ LiveKit nodes share Redis and scale horizontally. One room lives on one node. [M
 - **preload**: a small typed bridge, one function per operation. The main process checks the sender and the arguments of every call.
 - Settings of the computer, with the place of the window, are in `preferences.json` in the app's data folder. Everything about the person is on the server.
 - `electron-updater` loads a new version in the background. It is installed when the person quits, or at once if they ask.
-- **renderer**: served from `app://eclipse`. TanStack Query holds server state, Zustand holds UI and media state, and one socket module writes events into the query cache. `lib/shortcuts.ts` lists every key, and the list in the app is made from it. An error while drawing a page is caught there, and the rest goes on.
+- **renderer**: served from `app://eclipse`. TanStack Query holds server state, Zustand holds UI and media state, and one socket module writes events into the query cache. `lib/shortcuts.ts` lists every key, and the list in the app is made from it. An error while drawing a page is caught there, and the rest goes on. At most 300 messages of a place are loaded. Scrolling further lets go of those at the other end and loads them again on the way back.
 
 ## Deployment
 
 One host runs Nginx, API, PostgreSQL, Redis and LiveKit with Docker Compose. Only Nginx (443) and the LiveKit media and TURN ports are public. To grow: add API instances, move PostgreSQL and Redis to managed services, then add LiveKit nodes.
+
+An instance that stops first finishes looking at the voice rooms it has begun with and tells what it found. What is in its list for later, another instance or its next start takes up.
+
+Measured in phase 9 on four cores shared by the API, PostgreSQL, Redis and the test itself, with 20,000 people, 300 servers and 2.3 million messages: half of the requests for the newest messages were answered within 12 ms and 95 % within 16, sending took 19 and 24 ms, and the unread marks of somebody in 100 servers with 2,000 channels 80 and 89 ms. 50 people at once got about 150 pages of messages a second from one instance. A connection takes about 2 MB of memory for somebody in 100 servers.
