@@ -78,11 +78,11 @@ test('closing the window leaves the app running if the person wants that', async
   await expect.poll(async () => (await window(ben)).visible).toBe(true);
 });
 
-const preferences = async () =>
-  JSON.parse(await readFile(join(ben.profile, 'preferences.json'), 'utf8')) as Record<
-    string,
-    unknown
-  >;
+/** Empty until something is saved. Linux does that by itself when it places the window. */
+const preferences = async () => {
+  const saved = await readFile(join(ben.profile, 'preferences.json'), 'utf8').catch(() => '{}');
+  return JSON.parse(saved) as Record<string, unknown>;
+};
 
 test('no key that somebody types with can become a global shortcut', () => {
   const isAllowed = (keys: string) => globalShortcutSchema.safeParse(keys).success;
