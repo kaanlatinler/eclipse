@@ -86,12 +86,12 @@ Domain modules never use Socket.IO directly. They call `RealtimePublisher` after
 
 One Socket.IO connection per client, authenticated in the handshake with the access token.
 
-Rooms: `user:<id>`, `session:<id>`, `server:<id>`, `channel:<id>`, `conversation:<id>`.
+Rooms: `user:<id>`, `server:<id>`, `channel:<id>`, `conversation:<id>`.
 
 - Only the server puts a socket in a room, after `PermissionService` or conversation membership allows it. Clients never name a room to join.
 - `server:<id>` carries only what every member may see. Anything about a channel goes to `channel:<id>`.
 - When a server changes in any way, every instance works out the rooms of its connected members again before it announces the change. `PermissionService.change` triggers this after each commit, so no caller can forget it. If the new rooms cannot be worked out, those people are disconnected and start over.
-- Revoking a session disconnects `session:<id>` on every instance through the Redis adapter.
+- When a session ends, every instance checks the connections of that person and hangs up on those whose session is over. A connection also ends with its access token unless the client sends a newer one.
 - Messages are created over REST and announced over the socket. After a reconnect the client fetches the newest page and joins it with what it has, so a missed event is recovered and not lost.
 - Messages of one channel are stored one after another. IDs grow with time, so whoever has read up to an ID has not missed a smaller one.
 
@@ -108,7 +108,7 @@ LiveKit nodes share Redis and scale horizontally. One room lives on one node.
 
 1. The client declares name, type, size and purpose. The API checks permission, quota, extension and size, creates a `PENDING` file and returns a signed `PUT` bound to that size, type and generated key.
 2. The client uploads, then calls complete.
-3. The API reads the stored object's size and leading bytes. A mismatch between content, declared type and extension deletes the object.
+3. The API copies the object to a new key that nobody can write to, and reads the size and leading bytes of the copy. A mismatch between content, declared type and extension deletes it.
 4. Only a `READY` file owned by the sender can be attached. Downloads need access to the message, and return a signed URL that lasts minutes.
 
 ## Desktop
