@@ -141,10 +141,12 @@ test('a shortcut mutes from any program', async () => {
   });
 });
 
-test('the interface comes back after it crashed', async () => {
+test('the interface comes back after its process ended', async () => {
   const crashed = ben.page.waitForEvent('crash');
+  // Killed instead of crashed: some systems first write a crash to the disk, which takes minutes.
   await ben.app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer();
+    const pid = BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId();
+    if (pid) process.kill(pid, 'SIGKILL');
   });
   await crashed;
   await expect
