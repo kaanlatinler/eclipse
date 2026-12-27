@@ -71,11 +71,11 @@ An ID the caller may not see returns 404, the same as one that does not exist.
 
 ### Reports and moderation
 
-- Whoever reports a message in a server chooses who sees it: the server's moderators, or the people who run Eclipse. Neither learns what was sent to the other, so moderators who protect somebody do not find out that they were passed by. Reports about people and servers always go to the people who run Eclipse.
-- Moderators see that a message was reported and why, not by whom. They only see reports from channels where they have `MANAGE_MESSAGES`, and none about themselves. What the reporter writes in the text field can give them away.
-- A report keeps the text as it was, so deleting the message does not destroy it. Of files it keeps only the names: when the author deletes the message, they are gone. Closed reports are deleted after 180 days, and open ones stay until somebody closes them.
-- One person has at most one open report about the same thing to the same readers, and sends ten in a row, then one every two minutes.
-- The moderation log needs `BAN_MEMBERS` or `MANAGE_SERVER`. Entries about a channel that the reader cannot see are left out. Whoever is not an administrator of the server does not see entries about deleted channels either.
+- Whoever reports a message in a server chooses who sees it: the server's moderators, or the people who run Eclipse. Neither is shown what was sent to the other, so moderators who protect somebody are not told that they were passed by. If an administrator then deletes the message, the server's log says so, and they can guess. Reports about people and servers always go to the people who run Eclipse.
+- Moderators see that a message was reported and why, not by whom. They only see reports from channels where they have `MANAGE_MESSAGES`, and nothing about reports on themselves: not in the list, the log or a live event. If only the author of a message moderates its channel, a report to the moderators is refused, and the app says who else to send it to. What the reporter writes in the text field can give them away.
+- A report keeps the text as it was, so deleting the message does not destroy it. Of files it keeps only the names: when the author deletes the message, they are gone. Closed reports are deleted after 180 days, and open ones stay until somebody closes them. Reports to the moderators go with their channel, because nobody could see them any more.
+- One person has at most one open report about the same thing to the same readers, sends ten in a row, then one every two minutes, and has at most 100 open.
+- The moderation log needs `BAN_MEMBERS` or `MANAGE_SERVER`. Entries about a channel that the reader cannot see are left out. Whoever is not an administrator of the server does not see entries about deleted channels either, because nothing tells any more whether they were private.
 - Somebody who is kicked or banned, or whose message is deleted by a moderator, is told so, but not by whom.
 
 ### Platform administration
@@ -84,7 +84,8 @@ An ID the caller may not see returns 404, the same as one that does not exist.
 - They get no other rights: not into servers, conversations or files. They see a message or file only if somebody reported it to them. Opening such a file, deleting such a message, closing reports, suspending, reinstating and deleting servers go to the audit log. Looking at the lists does not.
 - Suspending an account and deleting a server need a reason and the administrator's own password. Administrators cannot suspend each other or themselves: that takes the command line first.
 - A suspension ends every session, connection and call. The person gets the reason by mail, and so does the owner of a deleted server.
-- They see names, not email addresses.
+- They do not see reports about themselves or their own servers, nor how many there are. With only one administrator nobody does, so appoint at least two.
+- They see names and the IP addresses in the audit log, not email addresses.
 
 ## Voice, video and screen sharing
 
