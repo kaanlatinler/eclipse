@@ -20,6 +20,8 @@ import {
   refreshPeopleSoon,
   setPresence,
 } from '../social/queries.js';
+import { callsQuery, setVoiceChannel } from '../voice/queries.js';
+import { forgetVoice, watchTalkKey } from '../voice/voice.js';
 import { apiUrl, setSelf } from './api.js';
 import { watchIdle } from './idle.js';
 import { go } from './navigation.js';
@@ -149,6 +151,7 @@ export function startLive(selfId: string): () => void {
       'settings',
       'notifications',
       'notification-settings',
+      'calls',
     ]) {
       invalidate(key);
     }
@@ -197,12 +200,21 @@ export function startLive(selfId: string): () => void {
     if (unreadIn(placeId)) invalidate('unread');
   });
 
+  on('voice:changed', ({ serverId, ...channel }) => {
+    setVoiceChannel(serverId, channel);
+  });
+  on('call:changed', () => {
+    void queryClient.invalidateQueries({ queryKey: callsQuery.queryKey });
+  });
+
   on('friends:changed', () => {
     refreshPeopleSoon();
   });
   on('conversation:changed', () => {
     invalidate('conversations');
     invalidate('unread');
+    // A call goes with its conversation.
+    invalidate('calls');
   });
   on('presence:changed', ({ userId, presence }) => {
     setPresence(userId, presence);
@@ -223,9 +235,13 @@ export function startLive(selfId: string): () => void {
     socket.emit('presence:idle' satisfies ClientEvent, { idle });
   });
 
+  const stopTalkKey = watchTalkKey();
+
   socket.connect();
   return () => {
     stopWatching();
+    stopTalkKey();
+    forgetVoice();
     stopped = true;
     clearTimeout(retry);
     clearInterval(renewal);

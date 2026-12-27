@@ -20,7 +20,7 @@ export function forgetNotifications(): void {
 }
 
 /** Only while the window is not in use: otherwise the badges say it. */
-function show(title: string, text: string | null, onClick: () => void): void {
+export function show(title: string, text: string | null, onClick: () => void): void {
   const settings = queryClient.getQueryData(settingsQuery.queryKey);
   if (!settings?.desktopNotifications || settings.chosenPresence === 'DND') return;
   if (document.hasFocus()) return;

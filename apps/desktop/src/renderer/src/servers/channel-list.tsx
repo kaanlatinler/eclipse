@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Channel } from '@eclipse/shared';
 import { useQuery } from '@tanstack/react-query';
 import { FolderClosed, Hash, type LucideIcon, Megaphone, Volume2 } from 'lucide-react';
@@ -31,10 +32,12 @@ export const isWritten = ({ type }: Channel) => type === 'TEXT' || type === 'ANN
 interface ChannelListProps {
   channels: Channel[];
   openId: string | null;
-  onOpen: (channelId: string) => void;
+  onOpen: (channel: Channel) => void;
+  /** What to show below a voice channel. */
+  children: (channel: Channel) => ReactNode;
 }
 
-export function ChannelList({ channels, openId, onOpen }: ChannelListProps) {
+export function ChannelList({ channels, openId, onOpen, children }: ChannelListProps) {
   const isMuted = useMuted();
   const { data: unread = [] } = useQuery(unreadQuery);
   if (channels.length === 0) return <p className="text-muted px-3">No channels you can see.</p>;
@@ -42,17 +45,17 @@ export function ChannelList({ channels, openId, onOpen }: ChannelListProps) {
     <ul aria-label="Channels">
       {inOrder(channels).map((channel) => {
         const { id, type, name } = channel;
-        const { Icon, label } = CHANNEL_TYPES[type];
+        const { Icon } = CHANNEL_TYPES[type];
         const news = unread.find((entry) => entry.placeId === id);
-        if (isWritten(channel)) {
+        if (type !== 'CATEGORY') {
           return (
             <li key={id}>
               <button
                 type="button"
-                aria-label={news ? `${name}, unread` : name}
+                aria-label={type === 'VOICE' ? `${name}, voice` : news ? `${name}, unread` : name}
                 aria-current={id === openId ? 'page' : undefined}
                 onClick={() => {
-                  onOpen(id);
+                  onOpen(channel);
                 }}
                 className={cn(
                   'text-muted hover:text-moonlight flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left',
@@ -64,17 +67,13 @@ export function ChannelList({ channels, openId, onOpen }: ChannelListProps) {
                 <span className="grow truncate">{name}</span>
                 <Badge count={news?.mentions ?? 0} shown={news !== undefined && !isMuted(news)} />
               </button>
+              {type === 'VOICE' && children(channel)}
             </li>
           );
         }
-        return type === 'CATEGORY' ? (
+        return (
           <li key={id} className="text-muted mt-4 truncate px-3 pb-1 text-xs font-semibold">
             {name}
-          </li>
-        ) : (
-          <li key={id} className="text-muted flex items-center gap-2 px-3 py-1.5">
-            <Icon size={16} className="text-muted shrink-0" aria-label={label} />
-            <span className="truncate">{name}</span>
           </li>
         );
       })}

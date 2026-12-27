@@ -48,6 +48,8 @@ export interface NewNotification {
   channelId?: string;
   messageId?: string;
   invitationId?: string;
+  conversationId?: string;
+  callId?: string;
 }
 
 const parts = {
@@ -181,20 +183,25 @@ export class NotificationsService implements OnApplicationBootstrap, OnModuleDes
     this.realtime.toUsers([userId], 'settings:changed', {});
   }
 
-  /** Leaves out people who want to hear nothing from there. */
+  /** Leaves out people who want to hear nothing from there. All entries are about one place. */
   private async wanted(entries: NewNotification[], tx: Db): Promise<NewNotification[]> {
-    const { serverId, channelId } = entries[0] ?? {};
-    if (!serverId || !channelId) return entries;
+    const { serverId = null, channelId, conversationId } = entries[0] ?? {};
+    const placeId = channelId ?? conversationId;
+    if (!placeId) return entries;
     const rows = await tx.notificationSetting.findMany({
       where: {
         userId: { in: entries.map(({ userId }) => userId) },
-        OR: [{ serverId }, { channelId }],
+        OR: [
+          ...(serverId ? [{ serverId }] : []),
+          { channelId: placeId },
+          { conversationId: placeId },
+        ],
       },
     });
     const settings = Map.groupBy(rows, ({ userId }) => userId);
     return entries.filter(({ userId }) => {
       const own = (settings.get(userId) ?? []).map(presentSetting);
-      return levelFor(own, { serverId, placeId: channelId }) !== 'NONE';
+      return levelFor(own, { serverId, placeId }) !== 'NONE';
     });
   }
 
@@ -203,7 +210,15 @@ export class NotificationsService implements OnApplicationBootstrap, OnModuleDes
     const servers = await this.permissions.forEveryServer(userId);
     const channelIds = servers.flatMap(({ channels }) => channels.map(({ channel }) => channel.id));
     return {
-      OR: [{ channelId: null }, { channelId: { in: channelIds } }],
+      AND: [
+        { OR: [{ channelId: null }, { channelId: { in: channelIds } }] },
+        {
+          OR: [
+            { conversationId: null },
+            { conversation: { members: { some: { userId, leftAt: null } } } },
+          ],
+        },
+      ],
       // One may have been made in the same moment as the block.
       actorId: { notIn: await this.policy.blockedBy(userId) },
     };
@@ -245,6 +260,7 @@ function present({
       excerpt: message.content.slice(0, EXCERPT_LENGTH).replace(/[\ud800-\udbff]$/, ''),
     },
     invitationCode: invitation && isUsable(invitation) ? invitation.code : null,
+    conversationId: row.conversationId,
     read: row.readAt !== null,
     createdAt: row.createdAt.toISOString(),
   };

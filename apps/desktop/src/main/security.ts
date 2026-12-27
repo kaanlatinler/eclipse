@@ -1,9 +1,11 @@
 import { type Session, shell, type WebContents } from 'electron';
-import { API_URL, APP_ORIGIN, STORAGE_URL } from './config.js';
+import { API_URL, APP_ORIGIN, MEDIA_URL, STORAGE_URL } from './config.js';
 
 export function contentSecurityPolicy(): string {
   const api = new URL(API_URL);
   const socket = `${api.protocol === 'https:' ? 'wss:' : 'ws:'}//${api.host}`;
+  // LiveKit asks over HTTP why it could not connect.
+  const media = MEDIA_URL.replace(/^ws/, 'http');
   return [
     "default-src 'none'",
     "script-src 'self'",
@@ -11,8 +13,9 @@ export function contentSecurityPolicy(): string {
     "style-src-elem 'self'",
     "style-src-attr 'unsafe-inline'",
     "font-src 'self'",
-    `img-src 'self' ${STORAGE_URL}`,
-    `connect-src 'self' ${api.origin} ${socket} ${STORAGE_URL}`,
+    // The small pictures of screens and windows come from the main process as data.
+    `img-src 'self' data: ${STORAGE_URL}`,
+    `connect-src 'self' ${api.origin} ${socket} ${MEDIA_URL} ${media} ${STORAGE_URL}`,
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
@@ -20,7 +23,7 @@ export function contentSecurityPolicy(): string {
   ].join('; ');
 }
 
-/** Denies every browser permission. Media features add the ones they need. */
+/** Denies every browser permission. `allowMedia` adds the few that calls need. */
 export function restrictPermissions(session: Session): void {
   session.setPermissionRequestHandler((_contents, _permission, callback) => {
     callback(false);

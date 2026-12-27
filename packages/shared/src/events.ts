@@ -3,6 +3,7 @@ import { idSchema } from './ids.js';
 import { messageSchema } from './messages.js';
 import { notificationSchema } from './notifications.js';
 import { presenceSchema } from './social.js';
+import { voiceChannelSchema } from './voice.js';
 
 /** Socket.IO events. The server chooses who receives what. A client can never ask for a room. */
 
@@ -32,6 +33,10 @@ export const serverEvents = {
   'friends:changed': z.object({}),
   /** A conversation of the receiver, its members, or whether they still are in it. */
   'conversation:changed': z.object({ conversationId: idSchema }),
+  /** Who is in a voice channel now. */
+  'voice:changed': voiceChannelSchema.extend({ serverId: idSchema }),
+  /** A call in a conversation of the receiver began, changed or ended. */
+  'call:changed': z.object({ conversationId: idSchema }),
   'presence:changed': z.object({ userId: idSchema, presence: presenceSchema }),
   'notification:created': notificationSchema,
   /** Read or changed on another device. */

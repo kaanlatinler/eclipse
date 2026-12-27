@@ -113,6 +113,26 @@ export class PermissionService {
     );
   }
 
+  /** What these people may do in a channel. Whoever cannot see it is left out. */
+  async inChannel(
+    { id, serverId }: { id: string; serverId: string },
+    userIds: readonly string[],
+    db: Db = this.prisma,
+  ): Promise<Map<string, Set<Permission>>> {
+    const members = await db.serverMember.findMany({
+      where: { serverId, userId: { in: [...userIds] } },
+      include: withRoles,
+    });
+    const all = members.map(accessOf);
+    const channels = (await this.loadChannels([serverId], all, db)).get(serverId) ?? [];
+    return new Map(
+      all.flatMap((access) => {
+        const found = visible(evaluate(access, channels)).find(({ channel }) => channel.id === id);
+        return found ? [[access.userId, found.permissions] as const] : [];
+      }),
+    );
+  }
+
   /** Throws 404 unless the person can see the channel. */
   async forChannel(
     userId: string,

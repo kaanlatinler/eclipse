@@ -71,6 +71,24 @@ export class ConversationsService {
     return { conversation, memberIds, canWrite: this.isOpen(userId, conversation, relations) };
   }
 
+  /** Who can be in a call there: everybody in it, unless the two in it may not have contact. */
+  async callable(id: string): Promise<{ type: 'DIRECT' | 'GROUP'; memberIds: string[] } | null> {
+    const conversation = await this.prisma.directConversation.findUnique({
+      where: { id },
+      include: { members: { where: { leftAt: null }, select: { userId: true } } },
+    });
+    if (!conversation) return null;
+    const { type } = conversation;
+    const memberIds = conversation.members.map(({ userId }) => userId);
+    if (type === 'DIRECT') {
+      const [one, other] = memberIds;
+      if (!one || !other) return { type, memberIds: [] };
+      const relation = (await this.policy.between(one, [other])).get(other);
+      if (!relation?.active || relation.blocked) return { type, memberIds: [] };
+    }
+    return { type, memberIds };
+  }
+
   /** Everybody in it at this moment. */
   async memberIds(id: string): Promise<string[]> {
     const rows = await this.prisma.directConversationMember.findMany({
@@ -140,7 +158,7 @@ export class ConversationsService {
         where: { conversationId: existing.id, userId, hiddenAt: { not: null } },
         data: { hiddenAt: null },
       });
-      if (count > 0) this.announce([userId], existing.id);
+      if (count > 0) await this.announce([userId], existing.id);
       return existing.id;
     };
     const known = await reopen();
@@ -157,7 +175,7 @@ export class ConversationsService {
           members: { create: [{ userId }, { userId: otherId, hiddenAt: new Date() }] },
         },
       });
-      this.announce([userId], id);
+      await this.announce([userId], id);
       return id;
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
@@ -189,7 +207,7 @@ export class ConversationsService {
       });
       return created.id;
     });
-    this.announce([userId, ...others], id);
+    await this.announce([userId, ...others], id);
     return id;
   }
 
@@ -199,7 +217,7 @@ export class ConversationsService {
       await tx.directConversation.update({ where: { id }, data: { name } });
       return [];
     });
-    this.announce(memberIds, id);
+    await this.announce(memberIds, id);
     return this.get(userId, id);
   }
 
@@ -229,7 +247,7 @@ export class ConversationsService {
       });
       return [newId];
     });
-    this.announce(memberIds, id);
+    await this.announce(memberIds, id);
   }
 
   /** Leaves a group, or removes somebody from one's own. The last one to go takes it along. */
@@ -244,7 +262,7 @@ export class ConversationsService {
       await this.drop(targetId, found.conversation, tx);
       return [];
     });
-    this.announce(memberIds, id);
+    await this.announce(memberIds, id);
   }
 
   /** Before the lock on the person, in the same order as every other change to a group. */
@@ -293,10 +311,10 @@ export class ConversationsService {
       where: { conversationId: id, userId },
       data: { hiddenAt: new Date() },
     });
-    this.announce([userId], id);
+    this.realtime.toUsers([userId], 'conversation:changed', { conversationId: id });
   }
 
-  /** Part of storing a message. */
+  /** Part of storing a message, and of starting a call. */
   async touch(id: string, authorId: string, tx: Db): Promise<void> {
     const now = new Date();
     await tx.directConversation.update({ where: { id }, data: { lastMessageAt: now } });
@@ -356,11 +374,11 @@ export class ConversationsService {
       where: { directKey: directKey(userIds[0], otherId) },
       select: { id: true },
     });
-    if (direct) this.announce(userIds, direct.id);
+    if (direct) await this.announce(userIds, direct.id);
   }
 
-  private announce(userIds: string[], conversationId: string): void {
-    this.realtime.toUsers(new Set(userIds), 'conversation:changed', { conversationId });
+  announce(userIds: string[], conversationId: string): Promise<void> {
+    return this.realtime.conversationChanged(new Set(userIds), conversationId);
   }
 
   private async present(userId: string, rows: StoredConversation[]): Promise<Conversation[]> {

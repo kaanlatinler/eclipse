@@ -15,6 +15,9 @@ const production = {
   S3_BUCKET: 'eclipse',
   S3_ACCESS_KEY_ID: 'key',
   S3_SECRET_ACCESS_KEY: password,
+  LIVEKIT_URL: 'wss://media.example',
+  LIVEKIT_API_KEY: 'key',
+  LIVEKIT_API_SECRET: 'l'.repeat(32),
 };
 
 describe('parseEnv', () => {
@@ -33,6 +36,8 @@ describe('parseEnv', () => {
     ['mail without a login', { SMTP_URL: 'smtp://mail.example' }, 'SMTP_URL'],
     ['storage without encryption', { S3_ENDPOINT: 'http://files.example' }, 'S3_ENDPOINT'],
     ['a weak storage secret', { S3_SECRET_ACCESS_KEY: 'dev' }, 'S3_SECRET_ACCESS_KEY'],
+    ['media without encryption', { LIVEKIT_URL: 'ws://media.example' }, 'LIVEKIT_URL'],
+    ['a short media secret', { LIVEKIT_API_SECRET: 'secret' }, 'LIVEKIT_API_SECRET'],
     ['a wildcard origin', { ALLOWED_ORIGINS: '*' }, 'ALLOWED_ORIGINS'],
     ['an http origin', { ALLOWED_ORIGINS: 'http://localhost:5173' }, 'ALLOWED_ORIGINS'],
     ['an origin with a path', { ALLOWED_ORIGINS: 'https://a.example/x' }, 'ALLOWED_ORIGINS'],

@@ -21,6 +21,10 @@ Nothing leaves your machine: every email the API sends lands in Mailpit at http:
 
 After pulling a change that adds variables, compare `.env` with `.env.example`. `pnpm run setup` never changes an existing `.env`.
 
+LiveKit reports to the API at `host.docker.internal:4000` who comes and goes. With Docker Desktop that works by itself. On Linux it arrives only if the API listens on more than `127.0.0.1`. Without it everything still works, but somebody whose app crashed stays in a voice channel for up to 30 seconds longer.
+
+The tests give each app a made-up camera and microphone. To try calls alone, run `pnpm build`, and then in `apps/desktop` twice `pnpm exec electron . --user-data-dir=<folder>`, each with its own folder and account.
+
 ## Commands
 
 | Command | Does |
@@ -29,7 +33,7 @@ After pulling a change that adds variables, compare `.env` with `.env.example`. 
 | `pnpm typecheck` | TypeScript in every package |
 | `pnpm build` | Shared package, API, desktop |
 | `pnpm test` | API unit and integration tests. Needs the services running and migrated |
-| `pnpm test:e2e` | Desktop end-to-end tests. Needs the services and `pnpm build`, and port 4000 free. On Linux without a display use `xvfb-run -a` |
+| `pnpm test:e2e` | Desktop end-to-end tests. Needs the services and `pnpm build`, and port 4000 free. On Linux without a display, run them through `apps/desktop/e2e/with-display.sh`, which needs `xvfb` and `openbox` |
 | `pnpm services:down` | Stop the services and keep their data |
 
 The end-to-end tests run with Chromium's sandbox on, so they do not run as root. If Linux refuses to start the sandbox:
@@ -56,8 +60,10 @@ On Linux the tests use the desktop keyring when there is one. Without one they c
 | `SMTP_URL`, `MAIL_FROM` | API | Outgoing mail |
 | `S3_*` | API | Object storage. Clients use the same endpoint, so it has to be reachable for them, and it has to allow `PUT` from the app's origin (CORS). Outside production the API creates the bucket |
 | `MAX_FILE_MB`, `STORAGE_QUOTA_MB` | API | Largest file (25) and storage per person (1024) |
-| `LIVEKIT_*` | Tests, later the API | Media access |
-| `ECLIPSE_API_URL`, `ECLIPSE_STORAGE_URL` | Desktop build | Fixed into the build. Must be https unless it is a loopback address. The storage address includes the bucket, such as `https://files.example.com/eclipse` |
+| `LIVEKIT_URL` | API | Where clients connect. Must be `wss://` in production |
+| `LIVEKIT_API_URL` | API | Where the API reaches LiveKit, if that is another address |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | API, LiveKit | The key pair that both share |
+| `ECLIPSE_API_URL`, `ECLIPSE_STORAGE_URL`, `ECLIPSE_MEDIA_URL` | Desktop build | Fixed into the build. Must be https, or wss for LiveKit, unless it is a loopback address. The storage address includes the bucket, such as `https://files.example.com/eclipse`. The media address is the `LIVEKIT_URL` of the API |
 
 ## Database changes
 

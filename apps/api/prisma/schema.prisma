@@ -943,6 +943,7 @@ enum CallParticipantState {
   JOINED
   LEFT
   DECLINED
+  MISSED
 }
 
 /// A call in a conversation. Voice channels need no row: their occupancy is

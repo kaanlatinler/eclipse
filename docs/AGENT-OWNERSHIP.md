@@ -8,8 +8,8 @@ The lead agent owns architecture, contracts, integration and acceptance. Special
 | Backend | `apps/api/src/{users,social,servers,channels,messaging,conversations,files,notifications,realtime,mail,health}` | 3 to 5 |
 | Security | `apps/api/src/{auth,permissions,audit,moderation}`, `docs/SECURITY.md` content, security tests | 2, 3, 8, 9 |
 | Database | `apps/api/prisma` | 1, then on request |
-| Desktop | `apps/desktop` except `src/renderer/media` | 1, 7 |
-| Media | `apps/api/src/media`, `apps/desktop/src/renderer/media`, `infra/livekit` | 6 |
+| Desktop | `apps/desktop` except `src/renderer/src/voice` | 1, 7 |
+| Media | `apps/api/src/media`, `apps/desktop/src/renderer/src/voice`, `infra/livekit` | 6 |
 | QA | `apps/*/test`, `apps/desktop/e2e` | 9, and review from 2 on |
 | DevOps | `infra/docker`, `infra/nginx`, `.github` | 1, 10 |
 

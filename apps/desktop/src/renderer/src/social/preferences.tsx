@@ -5,6 +5,7 @@ import { Section } from '../components/section.js';
 import { Checkbox, Select } from '../components/select.js';
 import { api } from '../lib/api.js';
 import { queryClient } from '../lib/query-client.js';
+import { VoiceSettings } from '../voice/voice-settings.js';
 import { settingsQuery } from './queries.js';
 
 const PRESENCES: Record<Settings['chosenPresence'], string> = {
@@ -62,6 +63,7 @@ export function Preferences() {
           )}
         </Loadable>
       </Section>
+      <VoiceSettings />
       <Section title="Privacy">
         <Loadable query={settings} what="your settings">
           {(current) => (

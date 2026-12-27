@@ -1,6 +1,6 @@
 # Status
 
-**Current phase: 5, friends. People find each other, write directly and in groups, choose who may reach them, and are notified. Voice and video come next.**
+**Current phase: 6, voice and video. People talk in voice channels, call each other alone and in groups, show their camera and share their screen. The complete interface comes next.**
 
 A feature is marked done only after a test has exercised it, not when its code exists.
 
@@ -11,9 +11,9 @@ A feature is marked done only after a test has exercised it, not when its code e
 | 2 | Accounts: register, verify, login, rotation, reset, sessions, security tests | Done |
 | 3 | Profiles, servers, members, roles, permissions, invitations, channels | Done |
 | 4 | Messages: real time, edits, replies, reactions, attachments, unread, search | Done |
-| 5 | Friends, blocks, direct and group conversations, notifications | In review |
-| 6 | Voice, video, group calls, screen sharing, tested with several real clients | Next |
-| 7 | Complete desktop interface and native integration | |
+| 5 | Friends, blocks, direct and group conversations, notifications | Done |
+| 6 | Voice, video, group calls, screen sharing, tested with several real clients | In review |
+| 7 | Complete desktop interface and native integration | Next |
 | 8 | Reports, moderation, administration | |
 | 9 | Full test suite, security review, profiling, platform checks | |
 | 10 | Production Compose, installers, updates, backup and restore drill | |
@@ -42,6 +42,9 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Friends, privacy and blocks: each way of contact in both directions, concurrent requests, equal answers for a block, a setting and nobody, and the ways around the rules that a separate review found. Presence over several devices and two API instances.
 - Conversations: every endpoint as an outsider, groups through joining, removal and a last person leaving, deleted accounts. Notifications: levels, reading, and that they go when the message or the access goes.
 - Three people in three running apps: requests, being away, direct and group messages, notifications of the operating system with and without text, an invitation, a block.
+- Voice and calls on the server, with real LiveKit participants: who gets in, what they may send, being taken out by a lost right, kick, ban, block or ended session, not coming back with an old token even if they were not connected, the limit of a channel, Redis losing its data, ringing somebody again and again, one place at a time, ringing, answering, declining, missing, and groups.
+- Three people in three running apps with made-up cameras and microphones: hearing each other, muting, three cameras at once, a shared screen, a moderator taking somebody out, calls between two and in a group of three, push to talk, changing devices during a call, an API that is away while somebody joins. By hand: LiveKit restarting during a call, after which all three came back in about a second, and muting at six moments of a repaired connection, after which nothing was sent.
+- TURN with the production settings, on one machine: video through UDP, and through TLS on port 443 with UDP blocked.
 - Not yet run on Windows or macOS.
 
 ## Known limitations
@@ -49,6 +52,9 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - End-to-end encryption is not planned for the first version. The server can read messages.
 - Clients are desktop only.
 - A new display name shows up for others when they load the server or its messages again.
+- Push to talk works only while the window of Eclipse is in front.
+- Sharing a screen does not share the sound of the computer.
+- On Linux with Wayland, screen sharing depends on the desktop's own dialog and is not tested.
 - Search finds whole words, not parts of them.
 - Reporting a message comes with phase 8, where somebody can act on the report.
 - A link preview is lost if the API stops in the seconds before it is ready.

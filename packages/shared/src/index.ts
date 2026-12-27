@@ -11,3 +11,4 @@ export * from './permissions.js';
 export * from './servers.js';
 export * from './social.js';
 export * from './users.js';
+export * from './voice.js';
