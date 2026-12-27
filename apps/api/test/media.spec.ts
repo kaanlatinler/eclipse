@@ -243,7 +243,8 @@ describe('voice channels', () => {
     await eventually(async () => (await inside(owner, id)).length === 1, 'the member is missing');
     await first.disconnect();
     await look(channel);
-    await eventually(async () => (await ask(owner, voice)).status === 200, 'it is still full');
+    // Not by asking for tickets: only a few of those are given in a row.
+    await eventually(async () => (await inside(owner, id)).length === 0, 'it is still full');
     const second = await enter(owner, voice);
     await eventually(async () => (await inside(owner, id)).length === 1, 'the owner is missing');
     const back = await connect(given);
