@@ -152,6 +152,7 @@ export function startLive(selfId: string): () => void {
       'notifications',
       'notification-settings',
       'calls',
+      'admin',
     ]) {
       invalidate(key);
     }
@@ -230,6 +231,10 @@ export function startLive(selfId: string): () => void {
   on('settings:changed', () => {
     invalidate('settings');
     invalidate('notification-settings');
+  });
+  on('reports:changed', ({ serverId }) => {
+    if (serverId) invalidate('server', serverId, 'reports');
+    else invalidate('admin');
   });
   const stopWatching = watchIdle((now) => {
     idle = now;

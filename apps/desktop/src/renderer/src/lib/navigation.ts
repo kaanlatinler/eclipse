@@ -2,6 +2,8 @@ import { create } from 'zustand';
 
 export type Destination =
   | { to: 'account' }
+  /** Only for the people who run Eclipse. */
+  | { to: 'administration' }
   | { to: 'friends' }
   | { to: 'notifications' }
   | { to: 'conversation'; id: string }

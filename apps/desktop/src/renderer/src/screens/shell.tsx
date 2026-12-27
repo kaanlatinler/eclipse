@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { SelfUser, UnreadPlace } from '@eclipse/shared';
 import type { AppInfo } from '../../../shared/ipc.js';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
+import { Search, Shield } from 'lucide-react';
+import { AdministrationScreen } from '../administration/administration-screen.js';
 import { Avatar } from '../components/avatar.js';
 import { Badge } from '../components/badge.js';
 import { ErrorBoundary } from '../components/error-boundary.js';
@@ -66,7 +67,12 @@ export function Shell({ self, info }: ShellProps) {
     void window.eclipse.setUnread(forMe);
   }, [forMe]);
   useEffect(() => () => void window.eclipse.setUnread(0), []);
-  const home = at !== null && at.to !== 'account' && at.to !== 'server' ? at : null;
+  // Somebody may stop being an administrator while they look at it.
+  const inAdministration = at?.to === 'administration' && self.platformRole === 'ADMIN';
+  const home =
+    at !== null && at.to !== 'account' && at.to !== 'administration' && at.to !== 'server'
+      ? at
+      : null;
   const inAccount = at?.to === 'account';
   const chosen = at?.to === 'server' ? at : null;
   // The chosen server may be gone: deleted, or left.
@@ -100,7 +106,7 @@ export function Shell({ self, info }: ShellProps) {
   useShortcut('mute', toggleMuted);
   useShortcut('deafen', toggleDeafened);
   const toServer = (step: 1 | -1) => () => {
-    const inServer = !home && !inAccount;
+    const inServer = !home && !inAccount && !inAdministration;
     const next = neighbour(servers.data ?? [], ({ id }) => inServer && id === serverId, step);
     if (next) open(next.id);
   };
@@ -138,7 +144,7 @@ export function Shell({ self, info }: ShellProps) {
         </div>
         <ul className="flex min-h-0 flex-col gap-3 overflow-y-auto px-3">
           {servers.data?.map(({ id, name, icon }) => {
-            const current = !inAccount && !home && id === serverId;
+            const current = !inAccount && !inAdministration && !home && id === serverId;
             const news = loud.filter((entry) => entry.serverId === id);
             return (
               <li key={id} className="relative">
@@ -179,6 +185,24 @@ export function Shell({ self, info }: ShellProps) {
             setOverlay('switcher');
           }}
         />
+        {self.platformRole === 'ADMIN' && (
+          <Tooltip label="Administration" side="right">
+            <button
+              type="button"
+              aria-label="Administration"
+              aria-current={inAdministration ? 'page' : undefined}
+              onClick={() => {
+                go({ to: 'administration' });
+              }}
+              className={cn(
+                'text-muted hover:text-moonlight mb-3 grid size-11 shrink-0 place-items-center rounded-full border-2 border-transparent',
+                inAdministration ? 'border-violet text-moonlight' : 'hover:bg-line',
+              )}
+            >
+              <Shield size={18} aria-hidden />
+            </button>
+          </Tooltip>
+        )}
         <Tooltip label="Your account" side="right">
           <button
             type="button"
@@ -213,6 +237,8 @@ export function Shell({ self, info }: ShellProps) {
         <ErrorBoundary resetKey={visit} fallback={(retry) => <PartFailure onRetry={retry} />}>
           {inAccount ? (
             <AccountScreen self={self} info={info} />
+          ) : inAdministration ? (
+            <AdministrationScreen self={self} />
           ) : home ? (
             <HomeScreen at={home} self={self} />
           ) : (

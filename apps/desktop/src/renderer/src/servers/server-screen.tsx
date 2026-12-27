@@ -7,8 +7,9 @@ import {
   type SelfUser,
   type Server,
 } from '@eclipse/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Bell, Volume2 } from 'lucide-react';
+import { Badge } from '../components/badge.js';
 import { Dialog } from '../components/dialog.js';
 import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
@@ -16,6 +17,9 @@ import { ApiError } from '../lib/api.js';
 import { cn } from '../lib/cn.js';
 import { neighbour, useShortcut } from '../lib/shortcuts.js';
 import { type Place, PlaceView } from '../messages/place-view.js';
+import { LogPage } from '../moderation/log-page.js';
+import { serverReportsQuery } from '../moderation/queries.js';
+import { ReportsPage } from '../moderation/reports-page.js';
 import { NotifyAbout } from '../social/notify-about.js';
 import { voiceQuery } from '../voice/queries.js';
 import { Stage } from '../voice/stage.js';
@@ -36,9 +40,18 @@ const PAGES = [
   { id: 'channels', title: 'Channels', needs: ['MANAGE_CHANNELS', 'MANAGE_ROLES'] },
   { id: 'roles', title: 'Roles', needs: ['MANAGE_ROLES'] },
   { id: 'invitations', title: 'Invitations', needs: ['MANAGE_INVITATIONS'] },
+  { id: 'reports', title: 'Reports', inChannels: 'MANAGE_MESSAGES' },
   { id: 'bans', title: 'Bans', needs: ['BAN_MEMBERS'] },
+  { id: 'log', title: 'Moderation log', needs: ['BAN_MEMBERS', 'MANAGE_SERVER'] },
   { id: 'settings', title: 'Server settings' },
-] as const satisfies { id: string; title: string; needs?: Permission[] }[];
+] as const satisfies {
+  id: string;
+  title: string;
+  /** Any of these. */
+  needs?: Permission[];
+  /** In any channel. */
+  inChannels?: Permission;
+}[];
 type PageId = (typeof PAGES)[number]['id'];
 
 interface ServerScreenProps {
@@ -78,9 +91,16 @@ function Loaded({
 }: Omit<ServerScreenProps, 'serverId'> & { server: Server }) {
   const [chosen, setChosen] = useState<{ page: PageId } | Arrival | null>(arrival);
   const isOwner = server.ownerId === self.id;
-  const pages = PAGES.filter(
-    (page) => !('needs' in page) || page.needs.some((name) => server.permissions.includes(name)),
-  );
+  const pages = PAGES.filter((page) => {
+    if ('needs' in page) return page.needs.some((name) => server.permissions.includes(name));
+    if (!('inChannels' in page)) return true;
+    return server.channels.some(({ permissions }) => permissions.includes(page.inChannels));
+  });
+  const { data: waiting } = useInfiniteQuery({
+    ...serverReportsQuery(server.id, true),
+    enabled: pages.some(({ id }) => id === 'reports'),
+  });
+  const hasReports = (waiting?.pages[0]?.items.length ?? 0) > 0;
   const { data: voice } = useQuery(voiceQuery(server.id));
   const membersIn = (id: string) => voice?.find(({ channelId }) => channelId === id)?.members ?? [];
   // A right may be gone since the page was chosen.
@@ -130,16 +150,18 @@ function Loaded({
             <button
               key={id}
               type="button"
+              aria-label={id === 'reports' && hasReports ? `${title}, some are open` : title}
               aria-current={id === page?.id ? 'page' : undefined}
               onClick={() => {
                 setChosen({ page: id });
               }}
               className={cn(
-                'text-muted hover:text-moonlight block w-full rounded-lg px-3 py-1.5 text-left',
+                'text-muted hover:text-moonlight flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left',
                 id === page?.id && 'bg-raised text-moonlight font-medium',
               )}
             >
               {title}
+              <Badge count={0} shown={id === 'reports' && hasReports} />
             </button>
           ))}
         </nav>
@@ -189,6 +211,8 @@ function Loaded({
             {page.id === 'channels' && <ChannelsPage server={server} />}
             {page.id === 'roles' && <RolesPage server={server} isOwner={isOwner} />}
             {page.id === 'invitations' && <InvitationsPage server={server} />}
+            {page.id === 'reports' && <ReportsPage server={server} onOpen={openChannel} />}
+            {page.id === 'log' && <LogPage server={server} />}
             {page.id === 'bans' && <BansPage server={server} />}
             {page.id === 'settings' && <SettingsPage server={server} isOwner={isOwner} />}
           </div>

@@ -26,8 +26,9 @@ export function useForm<Schema extends z.ZodType>(
   const show = (form: HTMLFormElement, next: Errors): void => {
     setErrors(next);
     const first = [...form.elements].find(
-      (element): element is HTMLInputElement =>
-        element instanceof HTMLInputElement && next[element.name] !== undefined,
+      (element): element is HTMLInputElement | HTMLTextAreaElement =>
+        (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) &&
+        next[element.name] !== undefined,
     );
     first?.focus();
   };

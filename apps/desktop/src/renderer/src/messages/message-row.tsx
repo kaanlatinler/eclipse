@@ -1,12 +1,13 @@
 import { memo, type ReactNode, useState } from 'react';
 import type { Message } from '@eclipse/shared';
 import { useMutation } from '@tanstack/react-query';
-import { CornerUpLeft, Pencil, Pin, PinOff, SmilePlus, Trash2 } from 'lucide-react';
+import { CornerUpLeft, Flag, Pencil, Pin, PinOff, SmilePlus, Trash2 } from 'lucide-react';
 import { Avatar } from '../components/avatar.js';
 import { Confirm } from '../components/confirm.js';
 import { IconButton } from '../components/icon-button.js';
 import { api } from '../lib/api.js';
 import { cn } from '../lib/cn.js';
+import { Report } from '../moderation/report.js';
 import { openProfile } from '../social/profile.js';
 import { useBlocked } from '../social/queries.js';
 import { Attachments, LinkPreviews } from './attachments.js';
@@ -221,7 +222,7 @@ interface ActionsProps {
 }
 
 function Actions({ message, own, rights, onEdit, onReact }: ActionsProps) {
-  const { id, placeId, pinned } = message;
+  const { id, placeId, serverId, author, pinned } = message;
   const [error, setError] = useState<string | null>(null);
   const pin = useMutation({
     mutationFn: () => api({ method: pinned ? 'DELETE' : 'PUT', path: `/messages/${id}/pin` }),
@@ -232,7 +233,6 @@ function Actions({ message, own, rights, onEdit, onReact }: ActionsProps) {
       setError(reason);
     },
   });
-  if (!rights.write && !rights.pin && !rights.manage && !own) return null;
   return (
     <div className="bg-raised border-line absolute -top-4 right-5 z-10 flex items-center rounded-lg border opacity-0 shadow-lg group-focus-within:opacity-100 group-hover:opacity-100 has-data-[state=open]:opacity-100">
       {error && (
@@ -270,6 +270,13 @@ function Actions({ message, own, rights, onEdit, onReact }: ActionsProps) {
           onClick={() => {
             pin.mutate();
           }}
+        />
+      )}
+      {!own && (
+        <Report
+          target={{ type: 'MESSAGE', id, inServer: serverId !== null }}
+          title={`Report the message of ${author.name}`}
+          trigger={<IconButton label="Report" Icon={Flag} />}
         />
       )}
       {(own || rights.manage) && (

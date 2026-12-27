@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { Notification } from '@eclipse/shared';
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
+import { Shield } from 'lucide-react';
 import { Avatar } from '../components/avatar.js';
 import { Button } from '../components/button.js';
 import { api } from '../lib/api.js';
@@ -14,8 +15,8 @@ import { changePeople, friendsQuery, notificationsQuery } from './queries.js';
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-/** What a notification says after the name of the person. */
-export function describe({ type, server, channel }: Notification): string {
+/** What a notification says after the name of the person, or by itself if there is none. */
+export function describe({ type, server, channel, moderation }: Notification): string {
   switch (type) {
     case 'MENTION':
       return `mentioned you in ${channel?.name ?? 'a channel'}`;
@@ -29,8 +30,22 @@ export function describe({ type, server, channel }: Notification): string {
       return `invited you to ${server?.name ?? 'a server'}`;
     case 'MISSED_CALL':
       return 'called you';
+    case 'MODERATION':
+      switch (moderation) {
+        case 'MEMBER_KICKED':
+          return `You were removed from ${server?.name ?? 'a server'}`;
+        case 'MEMBER_BANNED':
+          return `You were banned from ${server?.name ?? 'a server'}`;
+        default:
+          return server
+            ? 'A moderator deleted a message of yours'
+            : 'The people who run Eclipse deleted a message of yours';
+      }
   }
 }
+/** Those that name the server themselves. */
+const namesServer = ({ type, moderation }: Notification) =>
+  type === 'SERVER_INVITATION' || (type === 'MODERATION' && moderation !== 'MESSAGE_REMOVED');
 
 /** Goes where a notification points. */
 export async function follow({
@@ -42,6 +57,8 @@ export async function follow({
 }: Notification): Promise<void> {
   if (type === 'FRIEND_REQUEST' || type === 'FRIEND_ACCEPTED') {
     go({ to: 'friends' });
+  } else if (type === 'MODERATION') {
+    go({ to: 'notifications' });
   } else if (conversationId) {
     go({ to: 'conversation', id: conversationId });
   } else if (server && channel && message) {
@@ -81,7 +98,8 @@ export function NotificationsPage() {
       )}
       {data && items.length === 0 && (
         <p className="text-muted">
-          Nothing yet. Mentions, answers, friend requests, invitations and missed calls appear here.
+          Nothing yet. Mentions, answers, friend requests, invitations, missed calls and what
+          moderators do about your messages appear here.
         </p>
       )}
       <ul aria-label="Notifications" className="space-y-1.5">
@@ -108,7 +126,7 @@ function Entry({ notification }: { notification: Notification }) {
   const act = useMutation({ mutationFn: (work: () => Promise<unknown>) => work() });
   const accept = async () => {
     const { requests } = await queryClient.query({ ...friendsQuery, staleTime: 0 });
-    const request = requests.find(({ incoming, person }) => incoming && person.id === actor.id);
+    const request = requests.find(({ incoming, person }) => incoming && person.id === actor?.id);
     if (request) await changePeople('POST', `/friend-requests/${request.id}/accept`);
   };
   const join = async () => {
@@ -123,24 +141,35 @@ function Entry({ notification }: { notification: Notification }) {
     MISSED_CALL: ['Show', () => follow(notification)] as const,
     FRIEND_REQUEST: ['Accept', accept] as const,
     FRIEND_ACCEPTED: [null, null] as const,
+    MODERATION: [null, null] as const,
     SERVER_INVITATION: invitationCode ? (['Join', join] as const) : ([null, null] as const),
   }[type];
   return (
     <li className={cn('flex items-center gap-3 rounded-xl px-4 py-3', !read && 'bg-violet/10')}>
-      <Avatar name={actor.name} color={actor.accentColor} picture={actor.avatar} />
+      {actor ? (
+        <Avatar name={actor.name} color={actor.accentColor} picture={actor.avatar} />
+      ) : (
+        <span className="bg-raised text-muted grid size-9 shrink-0 place-items-center rounded-full">
+          <Shield size={18} aria-hidden />
+        </span>
+      )}
       <div className="min-w-0 flex-1">
         <p>
-          <button
-            type="button"
-            className="font-semibold hover:underline"
-            onClick={() => {
-              openProfile(actor.id);
-            }}
-          >
-            {actor.name}
-          </button>{' '}
+          {actor && (
+            <>
+              <button
+                type="button"
+                className="font-semibold hover:underline"
+                onClick={() => {
+                  openProfile(actor.id);
+                }}
+              >
+                {actor.name}
+              </button>{' '}
+            </>
+          )}
           {describe(notification)}
-          {server && type !== 'SERVER_INVITATION' && (
+          {server && !namesServer(notification) && (
             <span className="text-muted">, {server.name}</span>
           )}
         </p>

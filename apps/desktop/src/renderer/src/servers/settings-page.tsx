@@ -5,6 +5,7 @@ import { Dialog } from '../components/dialog.js';
 import { Field } from '../components/field.js';
 import { Form } from '../components/form.js';
 import { useForm } from '../lib/use-form.js';
+import { Report } from '../moderation/report.js';
 import { PictureField } from '../components/picture-field.js';
 import { NotifyAbout } from '../social/notify-about.js';
 import { change, serverPath } from './queries.js';
@@ -26,13 +27,20 @@ export function SettingsPage({ server, isOwner }: { server: Server; isOwner: boo
             <Delete server={server} />
           </Dialog>
         ) : (
-          <Confirm
-            trigger={<Button variant="danger">Leave server</Button>}
-            title={`Leave ${server.name}?`}
-            description="You lose your roles here, and need an invitation to come back."
-            action="Leave server"
-            onConfirm={() => change(server.id, 'POST', `${serverPath(server.id)}/leave`)}
-          />
+          <div className="flex gap-3">
+            <Confirm
+              trigger={<Button variant="danger">Leave server</Button>}
+              title={`Leave ${server.name}?`}
+              description="You lose your roles here, and need an invitation to come back."
+              action="Leave server"
+              onConfirm={() => change(server.id, 'POST', `${serverPath(server.id)}/leave`)}
+            />
+            <Report
+              target={{ type: 'SERVER', id: server.id }}
+              title={`Report ${server.name}`}
+              trigger={<Button variant="quiet">Report server</Button>}
+            />
+          </div>
         )}
       </div>
     </>
