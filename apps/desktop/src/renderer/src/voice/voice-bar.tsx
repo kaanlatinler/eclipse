@@ -82,7 +82,6 @@ export function VoiceBar() {
             label={silent ? 'Unmute' : 'Mute'}
             Icon={silent ? MicOff : Mic}
             off={silent}
-            disabled={connected && !rights.microphone}
             onClick={toggleMuted}
           />
           <Control

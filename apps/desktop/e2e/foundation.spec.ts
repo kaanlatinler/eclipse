@@ -103,6 +103,17 @@ test('records a screen only right after the person chose it', async () => {
       ),
     );
   const choose = (id: string) => page.evaluate((chosen) => window.eclipse.chooseScreen(chosen), id);
+  // The older way to record a screen, which names the source itself.
+  const recordOldWay = (id: string) =>
+    page.evaluate((chromeMediaSourceId) => {
+      const mandatory = { chromeMediaSource: 'desktop', chromeMediaSourceId };
+      return navigator.mediaDevices
+        .getUserMedia({ video: { mandatory } as MediaTrackConstraints })
+        .then(
+          () => 'recorded',
+          () => 'refused',
+        );
+    }, id);
   // Only a click lets a page ask at all.
   const click = () => page.mouse.click(5, 5);
 
@@ -113,6 +124,7 @@ test('records a screen only right after the person chose it', async () => {
   const [screen] = await page.evaluate(() => window.eclipse.listScreens());
   expect(screen).toMatchObject({ kind: 'SCREEN' });
   const id = screen?.id ?? '';
+  expect(await recordOldWay(id)).toBe('refused');
   expect(await choose('window:1:0')).toBe(false);
   // A wrong choice uses the list up.
   expect(await choose(id)).toBe(false);
@@ -122,6 +134,7 @@ test('records a screen only right after the person chose it', async () => {
   expect(await record()).toBe('recorded');
   await click();
   expect(await record()).toBe('refused');
+  expect(await recordOldWay(id)).toBe('refused');
 });
 
 test('does not serve files outside the interface', async () => {

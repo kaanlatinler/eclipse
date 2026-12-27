@@ -97,6 +97,30 @@ test('muting stops the sound, and everybody sees it', async () => {
   await hears(cem, ben);
 });
 
+test('whoever gets the right to talk while listening starts muted', async () => {
+  const setSpeaking = async (effect: string) => {
+    await ada.go('Channels');
+    await ada.button('Permissions of Lounge').click();
+    await ada.select('Role').selectOption('Member');
+    await ada.select('Speak').selectOption(effect);
+    await ada.button('Save permissions').click();
+    await expect(ada.dialog('Who can use Lounge')).toBeHidden();
+    await bar(ada).getByTitle('Go to Lounge').click();
+  };
+  await setSpeaking('DENY');
+  await expect(bar(ben).getByText('You can only listen here.')).toBeVisible();
+  await isSilent(ada, ben);
+  await setSpeaking('');
+  await expect(bar(ben).getByRole('alert')).toHaveText(
+    'You can talk here now. Unmute when you’re ready.',
+  );
+  await isSilent(ada, ben);
+  await inBar(ben, 'Unmute').click();
+  await inBar(cem, 'Unmute').click();
+  await hears(ada, ben);
+  await hears(ada, cem);
+});
+
 test('three cameras and a shared screen reach everybody', async () => {
   test.setTimeout(120_000);
   for (const who of people) await inBar(who, 'Turn camera on').click();
@@ -229,6 +253,13 @@ test('with push to talk, others hear only what is said with the key down', async
   await hears(ben, ada);
   await ada.page.keyboard.up('F9');
   await isSilent(ben, ada);
+  // Switched off with the key down, and on again: the key does not count any more.
+  await ada.page.keyboard.down('F9');
+  await settings.getByLabel('Push to talk').uncheck();
+  await hears(ben, ada);
+  await settings.getByLabel('Push to talk').check();
+  await isSilent(ben, ada);
+  await ada.page.keyboard.up('F9');
   await settings.getByLabel('Push to talk').uncheck();
   await hears(ben, ada);
 });

@@ -26,13 +26,18 @@ const LOCK_MS = 20_000;
 const RECHECK_MS = 30_000;
 /** Longer than a ticket is good for. */
 const EXPECTED_MS = 65_000;
+/** LiveKit renews the token of whoever is connected, for ten minutes at a time. */
+const PASS_MS = 12 * 60_000;
 const DAY_SECONDS = 24 * 60 * 60;
 
 const DUE = 'media:due';
 const lock = (room: string) => `media:lock:${room}`;
 const occupants = (room: string) => `media:room:${room}`;
 const expected = (room: string) => `media:expected:${room}`;
+const SURVEY = 'media:survey';
+const passes = (room: string) => `media:passes:${room}`;
 const ofServer = (serverId: string) => `media:server:${serverId}`;
+const ofPerson = (userId: string) => `media:person:${userId}`;
 const where = (userId: string) => `media:where:${userId}`;
 
 const NOW = `
@@ -42,7 +47,9 @@ local now = time[1] * 1000 + math.floor(time[2] / 1000)
 /** Hands out rooms that are due, each to one instance, and plans the next look at them. */
 const CLAIM = `${NOW}
 local claimed = {}
-for _, room in ipairs(redis.call('ZRANGEBYSCORE', KEYS[1], 0, now, 'LIMIT', 0, 20)) do
+for _, room in ipairs(redis.call('ZRANGEBYSCORE', KEYS[1], 0, now, 'LIMIT', 0, 500)) do
+  -- Rooms that another instance is busy with do not hold up the others.
+  if #claimed >= 40 then break end
   if redis.call('SET', 'media:lock:' .. room, ARGV[1], 'NX', 'PX', ARGV[2]) then
     redis.call('ZADD', KEYS[1], now + ARGV[3], room)
     table.insert(claimed, room)
@@ -81,6 +88,13 @@ if taken >= tonumber(ARGV[2]) then return 0 end
 redis.call('ZADD', KEYS[1], now + ARGV[3], ARGV[1])
 redis.call('PEXPIRE', KEYS[1], ARGV[3])
 return 1
+`;
+
+/** Does not overwrite where somebody went in the meantime. */
+const ARRIVE = `
+if redis.call('EXISTS', KEYS[1]) == 0 then redis.call('HSET', KEYS[1], unpack(ARGV, 2)) end
+redis.call('EXPIRE', KEYS[1], ARGV[1])
+return 0
 `;
 
 export interface Claim {
@@ -129,6 +143,49 @@ export class RoomStore {
     await this.redis.client.eval(SOON, 1, DUE, room, inMs);
   }
 
+  /** The same, but only for a room that nobody has on their list. */
+  async plan(rooms: RoomName[]): Promise<void> {
+    if (rooms.length === 0) return;
+    await this.redis.client.zadd(DUE, 'NX', ...rooms.flatMap((room) => [Date.now(), room]));
+  }
+
+  /** True for one instance at a time. */
+  async maySurvey(everyMs: number): Promise<boolean> {
+    return (await this.redis.client.set(SURVEY, '1', 'PX', everyMs, 'NX')) === 'OK';
+  }
+
+  /** Remembers who could connect with a token they have, whether they are there or not. */
+  async keepPass(room: RoomName, userId: string, identity: string): Promise<void> {
+    const until = Date.now() + PASS_MS;
+    await this.redis.client
+      .multi()
+      .zremrangebyscore(passes(room), 0, Date.now())
+      .zadd(passes(room), until, identity)
+      .pexpire(passes(room), PASS_MS)
+      .zremrangebyscore(ofPerson(userId), 0, Date.now())
+      .zadd(ofPerson(userId), until, room)
+      .pexpire(ofPerson(userId), PASS_MS)
+      .exec();
+  }
+
+  async passes(room: RoomName): Promise<string[]> {
+    return this.redis.client.zrangebyscore(passes(room), Date.now(), '+inf');
+  }
+
+  /** After LiveKit has voided their tokens. */
+  async dropPass(room: RoomName, identity: string): Promise<void> {
+    await this.redis.client.zrem(passes(room), identity);
+  }
+
+  /** Every room that somebody may still have a token for. */
+  async roomsOf(userId: string): Promise<RoomName[]> {
+    return (await this.redis.client.zrangebyscore(
+      ofPerson(userId),
+      Date.now(),
+      '+inf',
+    )) as RoomName[];
+  }
+
   /** Remembers that somebody is on the way. False if the room is full. */
   async expect(room: RoomName, userId: string, limit: number): Promise<boolean> {
     const keys = [expected(room), occupants(room)] as const;
@@ -160,21 +217,30 @@ export class RoomStore {
     const { client } = this.redis;
     const key = occupants(room);
     if (list.length === 0) {
-      if (serverId) await client.srem(ofServer(serverId), room);
       return (await client.del(key)) > 0;
     }
-    if (serverId) await client.sadd(ofServer(serverId), room);
+    if (serverId) await this.belongsTo(room, serverId);
     const text = JSON.stringify(list);
     return (await client.set(key, text, 'EX', DAY_SECONDS, 'GET')) !== text;
   }
 
-  async occupiedIn(serverId: string): Promise<RoomName[]> {
-    return (await this.redis.client.smembers(ofServer(serverId))) as RoomName[];
+  /** Rooms of a server that somebody is in, or could connect to. */
+  async roomsIn(serverId: string): Promise<RoomName[]> {
+    return (await this.redis.client.zrangebyscore(
+      ofServer(serverId),
+      Date.now(),
+      '+inf',
+    )) as RoomName[];
   }
 
   /** Remembers the room before anybody is in it, so that a change to the server reaches it. */
   async belongsTo(room: RoomName, serverId: string): Promise<void> {
-    await this.redis.client.sadd(ofServer(serverId), room);
+    await this.redis.client
+      .multi()
+      .zremrangebyscore(ofServer(serverId), 0, Date.now())
+      .zadd(ofServer(serverId), Date.now() + PASS_MS, room)
+      .pexpire(ofServer(serverId), PASS_MS)
+      .exec();
   }
 
   async whereIs(userId: string): Promise<Whereabouts | null> {
@@ -196,6 +262,13 @@ export class RoomStore {
       .hset(key, { room, sessionId, muted: muted ? '1' : '0', deafened: deafened ? '1' : '0' })
       .expire(key, 7 * DAY_SECONDS)
       .exec();
+  }
+
+  /** Keeps what is known, and otherwise takes this. */
+  async isAt(userId: string, { room, sessionId, muted, deafened }: Whereabouts): Promise<void> {
+    const fields = ['room', room, 'sessionId', sessionId];
+    const state = ['muted', muted ? '1' : '0', 'deafened', deafened ? '1' : '0'];
+    await this.redis.client.eval(ARRIVE, 1, where(userId), 7 * DAY_SECONDS, ...fields, ...state);
   }
 
   async isNowhere(userId: string): Promise<void> {

@@ -75,9 +75,12 @@ Platform administrators are a separate flag, set only from the server's command 
 
 - Only the API knows LiveKit's secret. A ticket is good for one minute, one room and one identity, and says what its owner may send. Nobody may send data messages or change their name or rights in a room.
 - LiveKit opens no room for a token. Only the API does.
-- Losing `VIEW_CHANNEL` or `CONNECT`, leaving the server or group, a ban, a block in a conversation of two, and the end of the session each take the person out of the room, usually within a second and always within about 30. The old token is void then. Losing `SPEAK`, `USE_VIDEO` or `SHARE_SCREEN` stops what they are sending.
+- Losing `VIEW_CHANNEL` or `CONNECT`, leaving the server or group, a ban, a block in a conversation of two, and the end of the session each take the person out of the room, usually within a second and always within about 30. The old token is void then, also for somebody who was not connected at that moment. Losing `SPEAK`, `USE_VIDEO` or `SHARE_SCREEN` stops what they are sending.
+- The sound of a shared screen is not accepted, because it would be a way to talk without `SPEAK`. Whoever gets the right to talk while they listen starts muted.
+- Muting closes the microphone in the app at once, also while the connection is being repaired. Afterwards the app sets the microphone again to what the person chose.
+- Starting a call is limited to five in a row for one conversation, then one a minute, and ten for everything together. Several missed calls from one person are one notification.
 - Who is in a voice channel is told only to people who can see that channel.
-- A call to somebody who blocked the caller does not start in a conversation of two. In a group it does, but does not ring for them, and leaves no missed call. The caller cannot tell this from somebody who ignores the call.
+- A call to somebody who blocked the caller does not start in a conversation of two. In a group it does, but does not ring for them, and leaves no missed call. The caller cannot tell this from somebody who ignores the call: a group call ends early only if everybody else declined, and whoever did not hear it counts as silent.
 - The webhook is accepted only with LiveKit's signature over its body, and is only a reason to look. What it says is not used.
 - Media is encrypted between each app and LiveKit, not from end to end: whoever runs the LiveKit server could listen.
 - The microphone and camera open only for a call or a test the person started, and close with it.
@@ -103,7 +106,7 @@ Only `http` and `https` on ports 80 and 443. Every address of the host must be p
 - Permission requests are denied, except microphone, camera and choosing a speaker for the app's own page. macOS asks the person as well.
 - Notifications of the operating system go through one IPC call with a length limit. They show text only if the person allows it, and none in “Do not disturb”.
 - Files are saved through one IPC call that accepts only URLs of the configured bucket.
-- Screen sharing: the main process lists sources and remembers what it offered. It accepts only an ID from that list, once, and the recording has to begin within ten seconds. Without a choice every request to record the screen is refused.
+- Screen sharing: the main process lists sources and remembers what it offered. It accepts only an ID from that list, once, and the recording has to begin within ten seconds. Without a choice every request to record the screen is refused, and one choice is good for one recording. What remains: if somebody else's code ran inside the page, it could see the small pictures of the windows, and use the one permission after a choice for another window, because Chromium does not tell the main process which one an old-style request names. The CSP and the sandbox are there to keep such code out.
 - Message content is rendered as React nodes from a parser. `dangerouslySetInnerHTML` is banned by lint.
 - Deep links are parsed against a fixed set of routes, and never act without a click.
 - Updates: signed packages over HTTPS.

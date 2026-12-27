@@ -39,10 +39,14 @@ import { type Claim, type Occupant, type RoomName, RoomStore } from './room-stor
 
 const JOIN = { name: 'voice-join', burst: 10, everyMs: 3_000 };
 const STATE = { name: 'voice-state', burst: 20, everyMs: 500 };
+const LEAVE = { name: 'voice-leave', burst: 20, everyMs: 1_000 };
+const DECLINE = { name: 'call-decline', burst: 10, everyMs: 1_000 };
 const READ = { name: 'voice-read', burst: 40, everyMs: 500 };
 const TICK_MS = 1_000;
 /** When somebody with a new ticket should have arrived. LiveKit usually says so earlier. */
 const ARRIVAL_MS = 2_000;
+/** How often to make sure that no room was forgotten. */
+const SURVEY_MS = 30_000;
 const RETRY_MS = 2_000;
 const EVERYTHING: VoiceRights = { microphone: true, camera: true, screen: true };
 
@@ -50,6 +54,7 @@ const EVERYTHING: VoiceRights = { microphone: true, camera: true, screen: true }
 interface Rules {
   rights: Map<string, VoiceRights>;
   serverId: string | null;
+  limit: number;
   tell: (occupants: Occupant[]) => Promise<void>;
 }
 
@@ -63,6 +68,7 @@ interface Rules {
 export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, AccessListener {
   private readonly logger = new Logger(RoomsService.name);
   private timer?: NodeJS.Timeout;
+  private surveyTimer?: NodeJS.Timeout;
   private closed = false;
 
   constructor(
@@ -82,11 +88,16 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
     this.timer = setInterval(() => {
       this.work();
     }, TICK_MS).unref();
+    this.survey();
+    this.surveyTimer = setInterval(() => {
+      this.survey();
+    }, SURVEY_MS).unref();
   }
 
   onModuleDestroy(): void {
     this.closed = true;
     clearInterval(this.timer);
+    clearInterval(this.surveyTimer);
   }
 
   async joinChannel(auth: Auth, channelId: string, state: VoiceState): Promise<VoiceTicket> {
@@ -137,13 +148,16 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
     if (before) await this.lookAt(before.room);
     // One more, for the moment in which somebody comes back before LiveKit noticed that they went.
     await this.livekit.open(room, MAX_VOICE_MEMBERS + 1);
-    const ticket = await this.livekit.ticket(room, voiceIdentity(userId, sessionId), rights);
+    const identity = voiceIdentity(userId, sessionId);
+    await this.store.keepPass(room, userId, identity);
+    const ticket = await this.livekit.ticket(room, identity, rights);
     await this.store.lookAt(room, ARRIVAL_MS);
     return ticket;
   }
 
   /** Whatever this session is in. */
   async leave({ userId, sessionId }: Auth): Promise<void> {
+    await this.throttle.pace(LEAVE, userId);
     const place = await this.store.whereIs(userId);
     if (place?.sessionId !== sessionId) return;
     await this.store.isNowhere(userId);
@@ -172,7 +186,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
     if (place?.room !== room) throw new NotFoundException();
     await this.store.isNowhere(targetId);
     await this.store.unexpect(room, [targetId]);
-    await this.livekit.remove(room, voiceIdentity(targetId, place.sessionId));
+    await this.livekit.remove(room, voiceIdentity(targetId, place.sessionId), { forGood: true });
     await this.log.record(
       {
         serverId: channel.serverId,
@@ -187,7 +201,9 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
   }
 
   async decline(userId: string, callId: string): Promise<void> {
+    await this.throttle.pace(DECLINE, userId);
     const conversationId = await this.calls.decline(userId, callId);
+    if (!conversationId) return;
     this.realtime.toUsers([userId], 'call:changed', { conversationId });
     await this.lookAt(`call:${callId}`);
   }
@@ -227,7 +243,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
   // Changes of access. If Redis cannot be reached, the regular look at every room is what is left.
   serverChanged(serverId: string): Promise<void> {
     return this.attempt('A change of a server', async () => {
-      for (const room of await this.store.occupiedIn(serverId)) await this.lookAt(room);
+      for (const room of await this.store.roomsIn(serverId)) await this.lookAt(room);
     });
   }
 
@@ -240,8 +256,16 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
 
   sessionsChanged(userId: string): Promise<void> {
     return this.attempt('A change of sessions', async () => {
-      const place = await this.store.whereIs(userId);
-      if (place) await this.lookAt(place.room);
+      for (const room of await this.store.roomsOf(userId)) await this.lookAt(room);
+    });
+  }
+
+  /** Redis may have lost its list, and the API may have stopped between two steps. */
+  survey(): void {
+    void this.attempt('Looking for forgotten rooms', async () => {
+      if (!(await this.store.maySurvey(SURVEY_MS / 2))) return;
+      const calls = (await this.calls.openIds()).map((id): RoomName => `call:${id}`);
+      await this.store.plan([...(await this.livekit.openRooms()).filter(isRoom), ...calls]);
     });
   }
 
@@ -282,50 +306,77 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
 
   /** Returns whether the room is empty, and nobody is expected. */
   private async inspect(room: RoomName): Promise<boolean> {
+    // In this order: whoever connects in between is found in one of the two.
+    const passes = await this.store.passes(room);
     const participants = await this.livekit.participants(room);
-    const people = participants.flatMap((participant) => {
-      const identity = parseVoiceIdentity(participant.identity);
-      return identity ? [{ ...identity, participant }] : [];
+    const present = new Map(participants.map((one) => [one.identity, one]));
+    const holders = [...new Set([...present.keys(), ...passes])].flatMap((identity) => {
+      const parsed = parseVoiceIdentity(identity);
+      return parsed ? [{ ...parsed, identity }] : [];
     });
-    const live = await this.sessions.liveAmong(people);
+    const live = await this.sessions.liveAmong(holders);
     const awaited = await this.store.expected(room);
     const rules = await this.rulesOf(room, [
-      ...new Set([...people.map(({ userId }) => userId), ...awaited]),
+      ...new Set([...holders.map(({ userId }) => userId), ...awaited]),
+    ]);
+    const known = new Set([
+      ...awaited,
+      ...((await this.store.occupants([room])).get(room) ?? []).map(({ userId }) => userId),
     ]);
 
     const occupants: Occupant[] = [];
-    for (const { userId, sessionId, participant } of people) {
+    const problems: unknown[] = [];
+    /** One person who cannot be removed at the moment does not keep the others in. */
+    const each = async (holder: (typeof holders)[number]): Promise<void> => {
+      const { userId, sessionId, identity } = holder;
+      const participant = present.get(identity);
       const rights = rules?.rights.get(userId);
+      if (!rights || !live.has(sessionId)) {
+        // Also if they are not there: their token would let them back in.
+        await this.livekit.remove(room, identity, { forGood: true });
+        await this.store.dropPass(room, identity);
+        return;
+      }
+      if (!participant) return;
       const place = await this.store.whereIs(userId);
       // Redis may have lost it. Then being there is enough.
       const elsewhere = place && (place.room !== room || place.sessionId !== sessionId);
-      if (!rights || !live.has(sessionId) || elsewhere) {
-        await this.livekit.remove(room, participant.identity);
-        continue;
+      // Whoever comes back with an old token does not get the place that somebody else has now.
+      const tooMany = !known.has(userId) && known.size >= (rules?.limit ?? 0);
+      if (elsewhere || tooMany) {
+        await this.livekit.remove(room, identity);
+        return;
       }
       const state = place ?? { room, sessionId, muted: false, deafened: false };
-      await this.store.putAt(userId, state);
+      await this.store.isAt(userId, state);
+      await this.store.keepPass(room, userId, identity);
       await this.livekit.permit(room, participant, rights);
+      known.add(userId);
       occupants.push({
         userId,
         muted: state.muted,
         deafened: state.deafened,
         ...sending(participant, rights),
       });
+    };
+    for (const holder of holders) {
+      await each(holder).catch((error: unknown) => {
+        problems.push(error);
+      });
     }
     occupants.sort((a, b) => (a.userId < b.userId ? -1 : 1));
 
     const inside = new Set(occupants.map(({ userId }) => userId));
     const late = awaited.filter((userId) => !inside.has(userId) && rules?.rights.has(userId));
-    await this.store.unexpect(
-      room,
-      awaited.filter((userId) => !late.includes(userId)),
-    );
-
     // Nobody else may tell that they arrived, and this look has replaced the one planned for it.
     if (late.length > 0) await this.store.lookAt(room, ARRIVAL_MS);
 
     let changed = await this.store.setOccupants(room, occupants, rules?.serverId ?? null);
+    // Only now, so that at every moment each of them is counted at least once.
+    await this.store.unexpect(
+      room,
+      awaited.filter((userId) => !late.includes(userId)),
+    );
     let over = rules === null;
     if (room.startsWith('call:')) {
       const outcome = await this.calls.settle(idOf(room), [...inside, ...late]);
@@ -339,9 +390,9 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
     if (over) {
       if (participants.length > 0) await this.livekit.close(room);
       await this.store.setOccupants(room, [], rules?.serverId ?? null);
-      return true;
     }
-    return occupants.length === 0 && late.length === 0;
+    if (problems.length > 0) throw new AggregateError(problems, 'Not everybody could be checked');
+    return over || (occupants.length === 0 && late.length === 0);
   }
 
   /** Null if the channel is gone or the call is over. */
@@ -354,8 +405,8 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
       return {
         rights: new Map(memberIds.map((userId) => [userId, EVERYTHING])),
         serverId: null,
+        limit: MAX_VOICE_MEMBERS,
         tell: async () => {
-          // Also whoever was in the conversation until now, and whom a block shut out.
           const members = await this.calls.toTell(id);
           this.realtime.toUsers(members, 'call:changed', { conversationId });
         },
@@ -363,7 +414,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
     }
     const channel = await this.prisma.channel.findUnique({
       where: { id },
-      select: { id: true, serverId: true, type: true },
+      select: { id: true, serverId: true, type: true, userLimit: true },
     });
     if (channel?.type !== 'VOICE') return null;
     const allowed = await this.permissions.inChannel(channel, userIds);
@@ -374,6 +425,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
         ),
       ),
       serverId: channel.serverId,
+      limit: channel.userLimit ?? MAX_VOICE_MEMBERS,
       tell: async (occupants) => {
         const present = await this.present(occupants, channel.serverId);
         this.realtime.toChannel(id, 'voice:changed', {

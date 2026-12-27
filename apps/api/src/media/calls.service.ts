@@ -6,7 +6,12 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { forbidden } from '../permissions/permission.service.js';
 import { SocialPolicy } from '../social/social-policy.service.js';
+import { ThrottleService } from '../throttle/throttle.service.js';
 import { PERSON, presentPerson } from '../users/present-person.js';
+
+/** Each one makes other computers ring. */
+const START = { name: 'call-start', burst: 5, everyMs: 60_000 };
+const START_ANY = { name: 'call-start-any', burst: 10, everyMs: 30_000 };
 
 type Db = Prisma.TransactionClient;
 
@@ -14,6 +19,7 @@ type Db = Prisma.TransactionClient;
 @Injectable()
 export class CallsService {
   constructor(
+    private readonly throttle: ThrottleService,
     private readonly prisma: PrismaService,
     private readonly conversations: ConversationsService,
     private readonly notifications: NotificationsService,
@@ -23,6 +29,10 @@ export class CallsService {
   /** The call that is going on in a conversation, or a new one. */
   async open(userId: string, conversationId: string): Promise<OpenCall> {
     const { memberIds, canWrite } = await this.conversations.find(userId, conversationId);
+    if (canWrite && !(await this.openIn(conversationId))) {
+      await this.throttle.pace(START, `${userId}:${conversationId}`);
+      await this.throttle.pace(START_ANY, userId);
+    }
     // Whoever blocked the caller does not hear it ring, and never learns that it did.
     const deaf = new Set(await this.policy.blockersOf(userId));
     return this.prisma.$transaction(async (tx) => {
@@ -65,14 +75,14 @@ export class CallsService {
     if (ringsFor.length > 0) await this.conversations.announce(ringsFor, conversationId);
   }
 
-  /** Returns the conversation. The others go on without them. */
-  async decline(userId: string, callId: string): Promise<string> {
+  /** Returns the conversation, or null if there was nothing to decline. */
+  async decline(userId: string, callId: string): Promise<string | null> {
     const { conversationId } = await this.find(userId, callId);
-    await this.prisma.callParticipant.updateMany({
+    const { count } = await this.prisma.callParticipant.updateMany({
       where: { callId, userId, state: 'INVITED' },
       data: { state: 'DECLINED' },
     });
-    return conversationId;
+    return count > 0 ? conversationId : null;
   }
 
   /** Throws 404 unless the call goes on in a conversation of this person. */
@@ -97,6 +107,14 @@ export class CallsService {
     return call?.id ?? null;
   }
 
+  async openIds(): Promise<string[]> {
+    const calls = await this.prisma.call.findMany({
+      where: { status: { not: 'ENDED' } },
+      select: { id: true },
+    });
+    return calls.map(({ id }) => id);
+  }
+
   /** Who may be in it at this moment. Null once it is over. */
   async allowed(id: string): Promise<{ conversationId: string; memberIds: string[] } | null> {
     const call = await this.prisma.call.findUnique({ where: { id } });
@@ -106,15 +124,13 @@ export class CallsService {
     return { conversationId, memberIds: found?.memberIds ?? [] };
   }
 
-  /** Everybody who sees it, or was in it. */
+  /** Everybody who sees it. Whoever leaves the conversation is told by that. */
   async toTell(id: string): Promise<string[]> {
     const call = await this.prisma.call.findUnique({
       where: { id },
-      select: { conversationId: true, participants: { select: { userId: true } } },
+      select: { conversationId: true },
     });
-    if (!call) return [];
-    const members = await this.conversations.memberIds(call.conversationId);
-    return [...new Set([...members, ...call.participants.map(({ userId }) => userId)])];
+    return call ? this.conversations.memberIds(call.conversationId) : [];
   }
 
   /** Brings the stored call in line with who is there or on the way. */
@@ -124,7 +140,12 @@ export class CallsService {
       await tx.$queryRaw`SELECT 1 FROM "calls" WHERE "id" = ${id}::uuid FOR UPDATE`;
       const call = await tx.call.findUnique({
         where: { id },
-        include: { participants: true, conversation: { select: { type: true } } },
+        include: {
+          participants: true,
+          conversation: {
+            select: { type: true, members: { where: { leftAt: null }, select: { userId: true } } },
+          },
+        },
       });
       if (!call || call.status === 'ENDED') return { over: true, changed: false, missed: [] };
 
@@ -136,9 +157,13 @@ export class CallsService {
       const invited = call.participants.filter(({ state }) => state === 'INVITED');
       const answered =
         call.answeredAt !== null || people.some((userId) => userId !== call.startedById);
-      // Silence has to look the same whether somebody ignores the call or never heard of it.
-      const refused =
-        invited.length === 0 && call.participants.some(({ state }) => state === 'DECLINED');
+      const others = call.conversation.members.filter(({ userId }) => userId !== call.startedById);
+      const declined = new Set(
+        call.participants.flatMap(({ userId, state }) => (state === 'DECLINED' ? [userId] : [])),
+      );
+      // Silence has to look the same whether somebody ignores the call or never heard of it. So
+      // everybody counts, also those for whom it did not ring.
+      const refused = declined.size > 0 && others.every(({ userId }) => declined.has(userId));
       const over =
         inside.size === 0 ||
         (answered
@@ -167,12 +192,22 @@ export class CallsService {
       } else if (answered && !call.answeredAt) {
         await tx.call.update({ where: { id }, data: { status: 'ACTIVE', answeredAt: now } });
       }
+      // Whoever left or blocked the caller while it rang does not want to hear of it.
+      const deaf = new Set(await this.policy.blockersOf(call.startedById, tx));
+      const told = missed.filter(
+        (userId) => !deaf.has(userId) && others.some((other) => other.userId === userId),
+      );
+      const about = { actorId: call.startedById, conversationId: call.conversationId };
+      // However often somebody calls, it is one thing to know.
+      await this.notifications.withdraw(
+        { type: 'MISSED_CALL', userId: { in: told }, ...about, readAt: null },
+        tx,
+      );
       const created = await this.notifications.create(
-        missed.map((userId) => ({
+        told.map((userId) => ({
           type: 'MISSED_CALL',
           userId,
-          actorId: call.startedById,
-          conversationId: call.conversationId,
+          ...about,
           callId: id,
         })),
         tx,

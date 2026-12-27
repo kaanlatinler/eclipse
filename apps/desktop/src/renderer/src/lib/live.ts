@@ -213,6 +213,8 @@ export function startLive(selfId: string): () => void {
   on('conversation:changed', () => {
     invalidate('conversations');
     invalidate('unread');
+    // A call goes with its conversation.
+    invalidate('calls');
   });
   on('presence:changed', ({ userId, presence }) => {
     setPresence(userId, presence);

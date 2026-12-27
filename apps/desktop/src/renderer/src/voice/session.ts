@@ -2,6 +2,10 @@ import { parseVoiceIdentity, type VoiceState, type VoiceTicket } from '@eclipse/
 import {
   ConnectionQuality,
   DisconnectReason,
+  LocalAudioTrack,
+  LocalVideoTrack,
+  type CreateLocalTracksOptions,
+  type LocalTrack,
   type Participant,
   type RemoteTrack,
   Room,
@@ -37,6 +41,8 @@ export interface SessionView {
 export interface SessionEvents {
   onChange: (view: SessionView) => void;
   onProblem: (message: string) => void;
+  /** The right to talk came while the person was already there. */
+  onMayTalk: () => void;
   /** Not after `close`. `REMOVED` is final, after `LOST` it is worth trying again. */
   onEnd: (reason: 'REMOVED' | 'CLOSED' | 'LOST') => void;
 }
@@ -52,6 +58,9 @@ export class VoiceSession {
   private closed = false;
   /** Changes of the microphone happen one after another. */
   private microphoneWork: Promise<void> = Promise.resolve();
+  private mayTalk = false;
+  /** Devices that are open but not sent yet. */
+  private readonly opening = new Map<Track.Source, LocalTrack | null>();
 
   constructor(
     state: VoiceState,
@@ -74,7 +83,6 @@ export class VoiceSession {
       RoomEvent.ParticipantDisconnected,
       RoomEvent.TrackMuted,
       RoomEvent.TrackUnmuted,
-      RoomEvent.LocalTrackPublished,
       RoomEvent.LocalTrackUnpublished,
       RoomEvent.ActiveSpeakersChanged,
       RoomEvent.ConnectionQualityChanged,
@@ -83,14 +91,22 @@ export class VoiceSession {
     }
     this.room
       .on(RoomEvent.TrackSubscribed, (track) => {
-        if (track.kind === Track.Kind.Audio) this.hear(track);
+        if (track.source === Track.Source.Microphone) this.hear(track);
         changed();
       })
       .on(RoomEvent.TrackUnsubscribed, (track) => {
         if (track.kind === Track.Kind.Audio) this.unhear(track);
         changed();
       })
+      .on(RoomEvent.LocalTrackPublished, ({ source }) => {
+        // After a lost connection LiveKit sends everything again, maybe not in the state of now.
+        if (source === Track.Source.Microphone) this.updateMicrophone();
+        changed();
+      })
       .on(RoomEvent.ParticipantPermissionsChanged, () => {
+        const before = this.mayTalk;
+        this.mayTalk = this.rights.microphone;
+        if (this.mayTalk && !before) this.events.onMayTalk();
         this.updateMicrophone();
         changed();
       })
@@ -100,6 +116,7 @@ export class VoiceSession {
       })
       .on(RoomEvent.Reconnected, () => {
         this.reconnecting = false;
+        this.updateMicrophone();
         changed();
       })
       .on(RoomEvent.Disconnected, (reason) => {
@@ -123,6 +140,7 @@ export class VoiceSession {
 
   async connect({ url, token }: VoiceTicket): Promise<void> {
     await this.room.connect(url, token);
+    this.mayTalk = this.rights.microphone;
     this.updateMicrophone();
     this.changed();
   }
@@ -138,6 +156,8 @@ export class VoiceSession {
   private release(): void {
     this.closed = true;
     this.stopWatching();
+    for (const track of this.opening.values()) track?.stop();
+    this.opening.clear();
     for (const element of this.ears.values()) element.remove();
     this.ears.clear();
   }
@@ -157,10 +177,15 @@ export class VoiceSession {
 
   async setCamera(on: boolean): Promise<void> {
     const { camera, quality } = useDevices.getState();
-    await this.room.localParticipant.setCameraEnabled(on, {
-      ...(camera !== null && { deviceId: { ideal: camera } }),
-      resolution: RESOLUTIONS[quality],
-    });
+    const { localParticipant } = this.room;
+    if (on && !localParticipant.getTrackPublication(Track.Source.Camera)) {
+      await this.open(Track.Source.Camera, {
+        video: {
+          ...(camera !== null && { deviceId: { ideal: camera } }),
+          resolution: RESOLUTIONS[quality],
+        },
+      });
+    } else await localParticipant.setCameraEnabled(on);
     this.changed();
   }
 
@@ -172,6 +197,36 @@ export class VoiceSession {
       resolution: { width: 1920, height: 1080, frameRate: 15 },
     });
     this.changed();
+  }
+
+  /** Opens a device and sends it. If the person leaves meanwhile, the device is closed again. */
+  private async open(
+    source: Track.Source,
+    options: CreateLocalTracksOptions,
+    { muted = false } = {},
+  ): Promise<void> {
+    // The person can leave at any moment.
+    const left = () => this.closed;
+    if (left() || this.opening.has(source)) return;
+    const { localParticipant } = this.room;
+    let track: LocalTrack | undefined;
+    this.opening.set(source, null);
+    try {
+      [track] = await localParticipant.createTracks(options);
+      if (!track) return;
+      if (left()) {
+        track.stop();
+        return;
+      }
+      this.opening.set(source, track);
+      if (muted) await track.mute();
+      await localParticipant.publishTrack(track, { source });
+    } catch (error) {
+      track?.stop();
+      if (!left()) throw error;
+    } finally {
+      this.opening.delete(source);
+    }
   }
 
   /** What somebody shows, or null. */
@@ -207,7 +262,16 @@ export class VoiceSession {
     };
   }
 
+  private get silent(): boolean {
+    return this.state.muted || this.state.deafened;
+  }
+  private get sends(): boolean {
+    return !this.silent && (!useDevices.getState().pushToTalk || this.talking);
+  }
+
   private updateMicrophone(): void {
+    // At once. The rest may have to wait for the connection.
+    if (!this.sends) this.gate();
     this.microphoneWork = this.microphoneWork
       .then(() => this.setMicrophone())
       .catch((error: unknown) => {
@@ -218,38 +282,56 @@ export class VoiceSession {
   private async setMicrophone(): Promise<void> {
     if (this.closed || !this.rights.microphone) return;
     const { localParticipant } = this.room;
-    const { pushToTalk } = useDevices.getState();
-    const silent = this.state.muted || this.state.deafened;
-    const on = !silent && (!pushToTalk || this.talking);
-    if (!on && !silent && !localParticipant.getTrackPublication(Track.Source.Microphone)) {
-      // Opened in advance, but silent. Otherwise the first word would get lost.
-      const [track] = await localParticipant.createTracks({ audio: true });
-      if (!track) return;
-      await track.mute();
-      await localParticipant.publishTrack(track, { source: Track.Source.Microphone });
-    } else if (localParticipant.isMicrophoneEnabled !== on) {
-      await localParticipant.setMicrophoneEnabled(on);
+    const isSent = () =>
+      localParticipant.getTrackPublication(Track.Source.Microphone) !== undefined;
+    // Also if it seems to be off: this waits until LiveKit has sent everything again after a lost
+    // connection, and what it sends then may be on.
+    if (!this.sends || !isSent()) await localParticipant.setMicrophoneEnabled(false);
+    if (!isSent()) {
+      // With push to talk it is opened in advance, but silent. Otherwise the first word gets lost.
+      if (!this.silent) {
+        await this.open(Track.Source.Microphone, { audio: true }, { muted: !this.sends });
+      }
+    } else if (this.sends && !localParticipant.isMicrophoneEnabled) {
+      await localParticipant.setMicrophoneEnabled(true);
     }
+    this.gate();
+  }
+
+  /** Lets sound through or not, right at the device. */
+  private gate(): void {
+    const { localParticipant } = this.room;
+    const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+    if (track) track.mediaStreamTrack.enabled = this.sends;
+  }
+
+  /** Changes the device of something that is being sent. */
+  private async restart(source: Track.Source, change: (track: LocalTrack) => Promise<unknown>) {
+    const track = this.room.localParticipant.getTrackPublication(source)?.track;
+    if (!track) return;
+    await change(track);
+    if (this.closed) track.stop();
   }
 
   private async useNewDevices(now: Devices, before: Devices): Promise<void> {
-    const { localParticipant } = this.room;
     if (now.speaker !== before.speaker) {
       await this.room.switchActiveDevice('audiooutput', now.speaker ?? 'default');
     }
     if (now.microphone !== before.microphone || now.noiseSuppression !== before.noiseSuppression) {
       this.room.options.audioCaptureDefaults = microphoneOptions(now);
-      const track = localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
-      await track?.restartTrack(microphoneOptions(now));
+      await this.restart(Track.Source.Microphone, async (track) => {
+        if (track instanceof LocalAudioTrack) await track.restartTrack(microphoneOptions(now));
+      });
+      this.updateMicrophone();
     }
     if (now.camera !== before.camera || now.quality !== before.quality) {
-      const publication = localParticipant.getTrackPublication(Track.Source.Camera);
-      if (publication && !publication.isMuted) {
-        await publication.videoTrack?.restartTrack({
+      await this.restart(Track.Source.Camera, async (track) => {
+        if (!(track instanceof LocalVideoTrack) || track.isMuted) return;
+        await track.restartTrack({
           ...(now.camera !== null && { deviceId: { ideal: now.camera } }),
           resolution: RESOLUTIONS[now.quality],
         });
-      }
+      });
     }
     if (now.pushToTalk !== before.pushToTalk) this.updateMicrophone();
   }

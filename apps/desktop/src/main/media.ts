@@ -13,7 +13,8 @@ const CHOICE_MS = 10_000;
 
 /** What the person was last shown to choose from. Nothing else can be shared. */
 let offered = new Map<string, Electron.DesktopCapturerSource>();
-let chosen: { source: Electron.DesktopCapturerSource; until: number } | null = null;
+let chosen: { source: Electron.DesktopCapturerSource; until: number; granted: boolean } | null =
+  null;
 
 /** Screens and windows, with a small picture of each. */
 export async function listScreens(): Promise<ScreenSource[]> {
@@ -35,7 +36,7 @@ export async function listScreens(): Promise<ScreenSource[]> {
 export function chooseScreen(id: string): boolean {
   const source = offered.get(id);
   offered = new Map();
-  chosen = source ? { source, until: Date.now() + CHOICE_MS } : null;
+  chosen = source ? { source, until: Date.now() + CHOICE_MS, granted: false } : null;
   return source !== undefined;
 }
 
@@ -59,7 +60,14 @@ export function allowMedia(session: Session, devUrl: string | undefined): void {
         },
       );
     } else {
-      callback(permission === 'display-capture' && chosen !== null);
+      // Asked first, before the source is. Once for each choice.
+      const granted =
+        permission === 'display-capture' &&
+        chosen !== null &&
+        !chosen.granted &&
+        chosen.until >= Date.now();
+      if (granted && chosen) chosen.granted = true;
+      callback(granted);
     }
   });
   // Needed to see the names of devices, and to play sound on a chosen one.
@@ -72,7 +80,8 @@ export function allowMedia(session: Session, devUrl: string | undefined): void {
   session.setDisplayMediaRequestHandler((request, callback) => {
     const choice = chosen;
     chosen = null;
-    if (!choice || choice.until < Date.now() || !isTrustedSender(request.frame, devUrl)) {
+    const inTime = choice?.granted === true && choice.until >= Date.now();
+    if (!inTime || !request.userGesture || !isTrustedSender(request.frame, devUrl)) {
       callback(null);
       return;
     }

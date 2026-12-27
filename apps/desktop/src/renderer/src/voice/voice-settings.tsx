@@ -146,6 +146,13 @@ function Test() {
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const hasCamera = (stream?.getVideoTracks().length ?? 0) > 0;
   useEffect(() => {
     if (video.current) video.current.srcObject = stream;
@@ -158,19 +165,20 @@ function Test() {
     const { camera, quality, ...others } = useDevices.getState();
     const { width, height } = RESOLUTIONS[quality];
     try {
-      setStream(
-        await navigator.mediaDevices.getUserMedia(
-          device === 'microphone'
-            ? { audio: microphoneOptions({ camera, quality, ...others }) }
-            : {
-                video: {
-                  width,
-                  height,
-                  ...(camera !== null && { deviceId: { ideal: camera } }),
-                },
+      const opened = await navigator.mediaDevices.getUserMedia(
+        device === 'microphone'
+          ? { audio: microphoneOptions({ camera, quality, ...others }) }
+          : {
+              video: {
+                width,
+                height,
+                ...(camera !== null && { deviceId: { ideal: camera } }),
               },
-        ),
+            },
       );
+      // The settings may have been closed while the computer asked for permission.
+      if (shown.current) setStream(opened);
+      else for (const track of opened.getTracks()) track.stop();
     } catch (error) {
       setProblem(deviceProblem(error, device));
     }

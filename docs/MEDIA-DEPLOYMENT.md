@@ -10,6 +10,8 @@ What was checked, on one Linux machine with LiveKit 1.14.1 and nginx 1.29: `infr
 - Two names for that address: `livekit.example.com` for connecting, `turn.example.com` for TURN.
 - A certificate for each. LiveKit reads the one for TURN itself, and only at start, so restart it after each renewal.
 
+The clocks of the API and LiveKit have to agree to within a few seconds, so run NTP on both. LiveKit refuses to void a token if they are more than a minute apart, and somebody who was removed could then come back.
+
 ## Ports
 
 | Port | For | Open to |

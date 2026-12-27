@@ -23,6 +23,9 @@ import {
 import { AccessToken } from 'livekit-server-sdk';
 import request from 'supertest';
 import { PrismaService } from '../src/database/prisma.service.js';
+import { RoomStore } from '../src/media/room-store.service.js';
+import { RoomsService } from '../src/media/rooms.service.js';
+import { RedisService } from '../src/redis/redis.service.js';
 import { createTestApp } from './create-test-app.js';
 import { Listener } from './listener.js';
 import { idOf, Person } from './person.js';
@@ -104,6 +107,8 @@ describe('voice channels', () => {
     const { channels } = response.body as { channels: { members: VoiceMember[] }[] };
     return channels.flatMap((c) => c.members);
   };
+  /** What the webhook of LiveKit brings about. It does not know the port of this test. */
+  const look = ({ id }: Channel) => app.get(RoomStore).lookAt(`channel:${id}`);
   async function voiceServer(body: object = {}) {
     const server = await createServer(app);
     const channel: Channel = await server.addChannel({ type: 'VOICE', name: 'lounge', ...body });
@@ -162,6 +167,8 @@ describe('voice channels', () => {
     await set('SHARE_SCREEN', 'DENY');
     const [listener, room] = [await enter(owner, voice), await enter(member, voice)];
     await expect(show(room, TrackSource.SOURCE_SCREENSHARE)).rejects.toThrow();
+    // The owner may share a screen, but its sound is a second way to talk.
+    await expect(speak(listener, TrackSource.SOURCE_SCREENSHARE_AUDIO)).rejects.toThrow();
     await speak(room);
     await eventually(() => hears(listener, member), 'the member is not heard');
     await set('SPEAK', 'DENY');
@@ -198,6 +205,51 @@ describe('voice channels', () => {
       await expect(connect(again)).rejects.toThrow();
     }
     await eventually(async () => (await inside(owner, id)).length === 0, 'somebody is listed');
+  });
+
+  it('voids the tokens of people who are not connected at the moment, too', async () => {
+    const { owner, addMember, path, voice, channel, id } = await voiceServer();
+    const member = await addMember();
+    const given = await ticket(member, voice);
+    const room = await connect(given);
+    await eventually(async () => (await inside(owner, id)).length === 1, 'the member is missing');
+    await room.disconnect();
+    await look(channel);
+    await eventually(async () => (await inside(owner, id)).length === 0, 'still listed');
+    await owner.send('delete', `${path}/members/${idOf(member)}`).expect(204);
+    await sleep(500);
+    await expect(connect(given)).rejects.toThrow();
+  });
+
+  it('finds everybody again after Redis has lost its data', async () => {
+    const { owner, addMember, path, voice, id } = await voiceServer();
+    const member = await addMember();
+    const room = await enter(member, voice);
+    await eventually(async () => (await inside(owner, id)).length === 1, 'the member is missing');
+    const redis = app.get(RedisService).client;
+    await redis.del(...(await redis.keys('media:*')));
+    expect(await inside(owner, id)).toEqual([]);
+    app.get(RoomsService).survey();
+    await eventually(async () => (await inside(owner, id)).length === 1, 'nobody was found');
+    await owner.send('delete', `${path}/members/${idOf(member)}`).expect(204);
+    await eventually(() => !room.isConnected, 'they are still there');
+  });
+
+  it('does not let somebody back into a full channel with an old ticket', async () => {
+    const { owner, addMember, voice, channel, id } = await voiceServer({ userLimit: 1 });
+    const member = await addMember();
+    const given = await ticket(member, voice);
+    const first = await connect(given);
+    await eventually(async () => (await inside(owner, id)).length === 1, 'the member is missing');
+    await first.disconnect();
+    await look(channel);
+    await eventually(async () => (await ask(owner, voice)).status === 200, 'it is still full');
+    const second = await enter(owner, voice);
+    await eventually(async () => (await inside(owner, id)).length === 1, 'the owner is missing');
+    const back = await connect(given);
+    await look(channel);
+    await eventually(() => !back.isConnected, 'there are two');
+    expect(second.isConnected).toBe(true);
   });
 
   it('ends when the channel or the server is deleted', async () => {
@@ -405,6 +457,42 @@ describe('calls', () => {
     await age(ada, (await only(ada)).id, 60);
     await eventually(() => !room.isConnected, 'it rings forever');
     expect([await missed(ada), await missed(ben)]).toEqual([0, 1]);
+  });
+
+  it('cannot be used to ring somebody again and again', async () => {
+    const { people, path } = await talk(2);
+    const [ada, ben] = people;
+    for (let times = 0; times < 5; times++) {
+      await ticket(ada, path);
+      await ada.send('delete', '/voice').expect(204);
+      await eventually(async () => (await calls(ben)).length === 0, 'it still rings');
+    }
+    await ask(ada, path).expect(429);
+    // Five calls, but one thing to know.
+    expect(await missed(ben)).toBe(1);
+    // Ben can still call back, and then Ada can join.
+    await ticket(ben, path);
+    await ticket(ada, path);
+  });
+
+  it('does not tell that somebody blocked the caller when all others decline', async () => {
+    const { people, path } = await talk(3);
+    const [ada, ben, cem] = people as [Person, Person, Person];
+    await ben.send('put', `/blocks/${idOf(ada)}`).expect(204);
+    const room = await enter(ada, path);
+    await cem.send('post', `/calls/${(await only(cem)).id}/decline`).expect(204);
+    await sleep(2_500);
+    expect(room.isConnected).toBe(true);
+  });
+
+  it('is not missed by somebody who blocks the caller while it rings', async () => {
+    const { people, path } = await talk(2);
+    const [ada, ben] = people;
+    const room = await enter(ada, path);
+    await ben.send('put', `/blocks/${idOf(ada)}`).expect(204);
+    await eventually(() => !room.isConnected, 'it still rings');
+    expect(await calls(ben)).toEqual([]);
+    expect(await missed(ben)).toBe(0);
   });
 
   it('goes on in a group while somebody is there', async () => {

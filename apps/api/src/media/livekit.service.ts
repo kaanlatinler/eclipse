@@ -71,11 +71,20 @@ export class LiveKitService {
     return all.filter(({ state }) => state !== ParticipantInfo_State.DISCONNECTED);
   }
 
-  /** Also voids every token that this session was given for the room before now. */
-  async remove(room: string, identity: string): Promise<void> {
+  /**
+   * Also voids every token that this session was given for the room, even if it is not connected.
+   * LiveKit counts in whole seconds. `forGood` includes the current one, so a new ticket works
+   * only from the next second on.
+   */
+  async remove(room: string, identity: string, { forGood = false } = {}): Promise<void> {
+    const before = Math.floor(Date.now() / 1000) + (forGood ? 1 : 0);
     await this.rooms
-      .removeParticipant(room, identity, { revokeTokenTs: BigInt(Math.floor(Date.now() / 1000)) })
+      .removeParticipant(room, identity, { revokeTokenTs: BigInt(before) })
       .catch(ignoreMissing);
+  }
+
+  async openRooms(): Promise<string[]> {
+    return (await this.rooms.listRooms()).map(({ name }) => name);
   }
 
   /** Stops what somebody is sending as soon as they may no longer send it. */
@@ -105,7 +114,8 @@ function permissionOf({ microphone, camera, screen }: VoiceRights) {
   const canPublishSources = [
     ...(microphone ? [TrackSource.MICROPHONE] : []),
     ...(camera ? [TrackSource.CAMERA] : []),
-    ...(screen ? [TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO] : []),
+    // Without its sound: that would be a way to talk without the right to speak.
+    ...(screen ? [TrackSource.SCREEN_SHARE] : []),
   ];
   return {
     canSubscribe: true,

@@ -136,6 +136,11 @@ async function connect(
       onProblem: (problem) => {
         if (current === turn) useVoice.setState({ problem });
       },
+      onMayTalk: () => {
+        if (current !== turn || useVoice.getState().muted) return;
+        choose({ muted: true });
+        useVoice.setState({ problem: 'You can talk here now. Unmute when you’re ready.' });
+      },
       onEnd: (reason) => {
         if (current !== turn) return;
         session = null;
@@ -252,20 +257,37 @@ const isText = (target: EventTarget | null) =>
 
 /** Push to talk. The app hears keys only while its window is in front. */
 export function watchTalkKey(): () => void {
-  const onKey = (event: KeyboardEvent) => {
+  let held: string | null = null;
+  const release = () => {
+    held = null;
+    session?.talk(false);
+  };
+  const onDown = (event: KeyboardEvent) => {
     const { pushToTalk, talkKey } = useDevices.getState();
     if (!pushToTalk || !session || event.code !== talkKey.code) return;
-    if (event.type === 'keydown' && event.key.length === 1 && isText(event.target)) return;
+    if (event.key.length === 1 && isText(event.target)) return;
     if (!isText(event.target)) event.preventDefault();
-    session.talk(event.type === 'keydown');
+    held = event.code;
+    session.talk(true);
   };
-  const release = () => session?.talk(false);
-  window.addEventListener('keydown', onKey, true);
-  window.addEventListener('keyup', onKey, true);
+  const onUp = (event: KeyboardEvent) => {
+    if (held === null) return;
+    // macOS does not say when a key goes up while Command is down.
+    if (event.code === held || event.key === 'Meta') release();
+  };
+  // Whenever the end of the key could be missed, it counts as up.
+  const stopWatching = useDevices.subscribe((now, before) => {
+    if (now.pushToTalk !== before.pushToTalk || now.talkKey !== before.talkKey) release();
+  });
+  window.addEventListener('keydown', onDown, true);
+  window.addEventListener('keyup', onUp, true);
   window.addEventListener('blur', release);
+  document.addEventListener('visibilitychange', release);
   return () => {
-    window.removeEventListener('keydown', onKey, true);
-    window.removeEventListener('keyup', onKey, true);
+    stopWatching();
+    window.removeEventListener('keydown', onDown, true);
+    window.removeEventListener('keyup', onUp, true);
     window.removeEventListener('blur', release);
+    document.removeEventListener('visibilitychange', release);
   };
 }

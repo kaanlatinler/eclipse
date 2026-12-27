@@ -311,7 +311,7 @@ export class ConversationsService {
       where: { conversationId: id, userId },
       data: { hiddenAt: new Date() },
     });
-    await this.announce([userId], id);
+    this.realtime.toUsers([userId], 'conversation:changed', { conversationId: id });
   }
 
   /** Part of storing a message, and of starting a call. */
