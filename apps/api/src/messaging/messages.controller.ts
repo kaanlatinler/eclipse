@@ -41,54 +41,51 @@ export class MessagesController {
     private readonly reading: ReadingService,
   ) {}
 
-  @Get('channels/:channelId/messages')
+  @Get('places/:placeId/messages')
   list(
     @CurrentAuth() { userId }: Auth,
-    @Param('channelId', id) channelId: string,
+    @Param('placeId', id) placeId: string,
     @Query({ schema: messageQuerySchema }) query: z.output<typeof messageQuerySchema>,
   ): Promise<MessagePage> {
-    return this.messages.list(userId, channelId, query);
+    return this.messages.list(userId, placeId, query);
   }
 
-  @Post('channels/:channelId/messages')
+  @Post('places/:placeId/messages')
   create(
     @CurrentAuth() { userId }: Auth,
-    @Param('channelId', id) channelId: string,
+    @Param('placeId', id) placeId: string,
     @Body({ schema: createMessageSchema }) body: z.output<typeof createMessageSchema>,
   ): Promise<Message> {
-    return this.messages.create(userId, channelId, body);
+    return this.messages.create(userId, placeId, body);
   }
 
-  @Get('channels/:channelId/pins')
+  @Get('places/:placeId/pins')
   async pins(
     @CurrentAuth() { userId }: Auth,
-    @Param('channelId', id) channelId: string,
+    @Param('placeId', id) placeId: string,
   ): Promise<{ messages: Message[] }> {
-    return { messages: await this.reactions.pins(userId, channelId) };
+    return { messages: await this.reactions.pins(userId, placeId) };
   }
 
-  @Put('channels/:channelId/read')
+  @Put('places/:placeId/read')
   @HttpCode(HttpStatus.NO_CONTENT)
   markRead(
     @CurrentAuth() { userId }: Auth,
-    @Param('channelId', id) channelId: string,
+    @Param('placeId', id) placeId: string,
     @Body({ schema: readSchema }) { messageId }: z.output<typeof readSchema>,
   ): Promise<void> {
-    return this.reading.markRead(userId, channelId, messageId);
+    return this.reading.markRead(userId, placeId, messageId);
   }
 
-  @Post('channels/:channelId/typing')
+  @Post('places/:placeId/typing')
   @HttpCode(HttpStatus.NO_CONTENT)
-  typing(
-    @CurrentAuth() { userId }: Auth,
-    @Param('channelId', id) channelId: string,
-  ): Promise<void> {
-    return this.reading.typing(userId, channelId);
+  typing(@CurrentAuth() { userId }: Auth, @Param('placeId', id) placeId: string): Promise<void> {
+    return this.reading.typing(userId, placeId);
   }
 
   @Get('unread')
   async unread(@CurrentAuth() { userId }: Auth): Promise<z.output<typeof unreadSchema>> {
-    return { channels: await this.reading.unread(userId) };
+    return { places: await this.reading.unread(userId) };
   }
 
   @Get('servers/:serverId/search')
@@ -98,6 +95,15 @@ export class MessagesController {
     @Query({ schema: searchQuerySchema }) query: z.output<typeof searchQuerySchema>,
   ): Promise<z.output<typeof searchResultSchema>> {
     return this.reading.search(userId, serverId, query);
+  }
+
+  @Get('conversations/:conversationId/search')
+  searchConversation(
+    @CurrentAuth() { userId }: Auth,
+    @Param('conversationId', id) conversationId: string,
+    @Query({ schema: searchQuerySchema }) query: z.output<typeof searchQuerySchema>,
+  ): Promise<z.output<typeof searchResultSchema>> {
+    return this.reading.searchConversation(userId, conversationId, query);
   }
 
   @Patch('messages/:messageId')

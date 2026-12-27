@@ -15,7 +15,7 @@ import type { Env } from '../config/env.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma, StoredFile } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
-import { PermissionService } from '../permissions/permission.service.js';
+import { placeOf, PlacesService } from '../places/places.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { contentMatches, SNIFF_BYTES } from './sniff.js';
 import { DOWNLOAD_URL_SECONDS, StorageService, UPLOAD_URL_SECONDS } from './storage.service.js';
@@ -38,7 +38,7 @@ export class FilesService {
     @Inject(ENV) private readonly env: Env,
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
-    private readonly permissions: PermissionService,
+    private readonly places: PlacesService,
     private readonly throttle: ThrottleService,
   ) {}
 
@@ -130,11 +130,19 @@ export class FilesService {
     await this.throttle.pace(DOWNLOAD, userId);
     const file = await this.prisma.storedFile.findFirst({
       where: { id, status: 'READY' },
-      include: { attachment: { select: { message: { select: { channelId: true } } } } },
+      include: {
+        attachment: {
+          select: {
+            message: {
+              select: { channelId: true, direct: { select: { conversationId: true } } },
+            },
+          },
+        },
+      },
     });
-    const channelId = file?.attachment?.message.channelId;
-    if (!file || !channelId) throw new NotFoundException();
-    await this.permissions.forChannel(userId, channelId);
+    const message = file?.attachment?.message;
+    if (!file || !message) throw new NotFoundException();
+    await this.places.find(userId, placeOf(message));
     const expiresAt = new Date(Date.now() + DOWNLOAD_URL_SECONDS * 1000).toISOString();
     const { storageKey, mimeType, originalName } = file;
     return { url: await this.storage.signDownload(storageKey, mimeType, originalName), expiresAt };

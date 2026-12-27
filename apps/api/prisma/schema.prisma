@@ -786,7 +786,6 @@ model NotificationSetting {
   channelId      String?           @db.Uuid
   conversationId String?           @db.Uuid
   level          NotificationLevel
-  mutedUntil     DateTime?         @db.Timestamptz(3)
   updatedAt      DateTime          @updatedAt @db.Timestamptz(3)
 
   user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)

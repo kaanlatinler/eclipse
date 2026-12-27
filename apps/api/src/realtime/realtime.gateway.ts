@@ -25,6 +25,7 @@ import { ENV } from '../config/config.module.js';
 import type { Env } from '../config/env.js';
 import { ApiError } from '../http/api-error.js';
 import { PermissionService } from '../permissions/permission.service.js';
+import { PresenceService } from '../presence/presence.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import {
@@ -41,6 +42,7 @@ const BATCH = 200;
 /** How often the members of a server are told that something changed. */
 const ANNOUNCE_MS = 1_000;
 const CONNECT = { name: 'socket-connect', burst: 60, everyMs: 1_000 };
+const IDLE = { name: 'socket-idle', burst: 10, everyMs: 5_000 };
 const RENEW = { name: 'socket-renew', burst: 10, everyMs: 10_000 };
 
 interface SocketData {
@@ -88,6 +90,7 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
     private readonly permissions: PermissionService,
     private readonly publisher: RealtimePublisher,
     private readonly throttle: ThrottleService,
+    private readonly presence: PresenceService,
   ) {
     this.io = new Server({
       // WebSocket only, so that a client never has to come back to the same instance.
@@ -157,9 +160,10 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
     this.sender?.disconnect();
   }
 
-  emit(room: Room, event: ServerEvent, data: unknown): void {
+  emit(rooms: Room[], event: ServerEvent, data: unknown): void {
+    if (rooms.length === 0) throw new Error('An event needs somebody to go to');
     // Drops whatever the contract does not name, such as one person's own reactions.
-    this.io.to(room).emit(event, serverEvents[event].parse(data));
+    this.io.to(rooms).emit(event, serverEvents[event].parse(data));
   }
 
   async serverChanged(change: ServerChange): Promise<void> {
@@ -238,6 +242,9 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
       clearTimeout(socket.data.expiry);
       // Without its socket the transport would stay open for nothing.
       socket.conn.close();
+      this.presence.disconnected(socket.id).catch((error: unknown) => {
+        this.logFailure('Presence', error);
+      });
     });
     socket.on('session:refresh', (data: unknown, answer: unknown) => {
       this.renew(socket, data).then(
@@ -251,6 +258,15 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
       );
     });
 
+    socket.on('presence:idle', (data: unknown) => {
+      const request = clientEvents['presence:idle'].safeParse(data);
+      if (!request.success) return;
+      this.setIdle(socket, request.data.idle).catch((error: unknown) => {
+        // Too often is nothing to log.
+        if (!(error instanceof ApiError)) this.logFailure('Presence', error);
+      });
+    });
+
     await this.turns.take([auth.userId], async () => {
       if (socket.disconnected) return;
       await socket.join(`user:${auth.userId}`);
@@ -260,8 +276,15 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
         return;
       }
       await this.setAllRooms(socket);
+      if (socket.disconnected) return;
+      await this.presence.connected(auth.userId, socket.id);
       socket.emit('ready' satisfies ServerEvent, {});
     });
+  }
+
+  private async setIdle(socket: Client, idle: boolean): Promise<void> {
+    await this.throttle.pace(IDLE, socket.data.auth.userId);
+    await this.presence.setIdle(socket.id, idle);
   }
 
   private async renew(socket: Client, data: unknown): Promise<boolean> {

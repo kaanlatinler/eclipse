@@ -79,6 +79,17 @@ export class UsersService {
     await tx.notification.deleteMany({ where: either('userId', 'actorId') });
     await tx.notificationSetting.deleteMany({ where: { userId } });
     await tx.channelReadState.deleteMany({ where: { userId } });
+    // Groups go on without them, and with another owner. Conversations of two stay readable.
+    await tx.directConversationMember.updateMany({
+      where: { userId, leftAt: null, conversation: { type: 'GROUP' } },
+      data: { leftAt: new Date() },
+    });
+    await tx.$executeRaw`
+      UPDATE "direct_conversations" AS c SET "ownerId" = (
+        SELECT m."userId" FROM "direct_conversation_members" AS m
+        WHERE m."conversationId" = c."id" AND m."leftAt" IS NULL
+        ORDER BY m."joinedAt", m."userId" LIMIT 1
+      ) WHERE c."ownerId" = ${userId}::uuid`;
     await tx.userProfile.update({
       where: { userId },
       data: {

@@ -1,13 +1,15 @@
 import { z } from 'zod';
 import { idSchema } from './ids.js';
 import { messageSchema } from './messages.js';
+import { notificationSchema } from './notifications.js';
+import { presenceSchema } from './social.js';
 
 /** Socket.IO events. The server chooses who receives what. A client can never ask for a room. */
 
 /** Without reactions: they look different to each person. */
 const sharedMessageSchema = messageSchema.omit({ reactions: true });
 const reactionChangeSchema = z.object({
-  channelId: idSchema,
+  placeId: idSchema,
   messageId: idSchema,
   emoji: z.string(),
   userId: idSchema,
@@ -20,12 +22,21 @@ export const serverEvents = {
   'server:changed': z.object({ serverId: idSchema }),
   'message:created': sharedMessageSchema,
   'message:updated': sharedMessageSchema,
-  'message:deleted': z.object({ channelId: idSchema, messageId: idSchema }),
+  'message:deleted': z.object({ placeId: idSchema, messageId: idSchema }),
   'reaction:added': reactionChangeSchema,
   'reaction:removed': reactionChangeSchema,
-  'typing:started': z.object({ channelId: idSchema, userId: idSchema, name: z.string() }),
+  'typing:started': z.object({ placeId: idSchema, userId: idSchema, name: z.string() }),
   /** Read on another device. */
-  'read:updated': z.object({ channelId: idSchema, messageId: idSchema }),
+  'read:updated': z.object({ placeId: idSchema, messageId: idSchema }),
+  /** Friends, requests or blocks of the receiver. */
+  'friends:changed': z.object({}),
+  /** A conversation of the receiver, its members, or whether they still are in it. */
+  'conversation:changed': z.object({ conversationId: idSchema }),
+  'presence:changed': z.object({ userId: idSchema, presence: presenceSchema }),
+  'notification:created': notificationSchema,
+  /** Read or changed on another device. */
+  'notifications:changed': z.object({}),
+  'settings:changed': z.object({}),
 } as const;
 export type ServerEvent = keyof typeof serverEvents;
 export type ServerEventData<Event extends ServerEvent> = z.infer<(typeof serverEvents)[Event]>;
@@ -33,6 +44,8 @@ export type ServerEventData<Event extends ServerEvent> = z.infer<(typeof serverE
 export const clientEvents = {
   /** A newer access token of the same session. Without one the server hangs up at expiry. */
   'session:refresh': z.object({ token: z.string().max(2048) }),
+  /** Whether anybody is using this device. */
+  'presence:idle': z.object({ idle: z.boolean() }),
 } as const;
 export type ClientEvent = keyof typeof clientEvents;
 

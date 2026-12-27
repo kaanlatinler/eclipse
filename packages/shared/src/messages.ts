@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import { attachmentSchema } from './files.js';
 import { idSchema } from './ids.js';
+import { personSchema } from './people.js';
 import type { Permission } from './permissions.js';
 import type { Channel } from './servers.js';
+
+// A place is where messages are: a channel or a conversation. No two of them share an ID.
 
 export const MAX_MESSAGE_LENGTH = 4000;
 export const MAX_ATTACHMENTS = 10;
@@ -46,15 +49,6 @@ export const createMessageSchema = z
   });
 export const editMessageSchema = z.object({ content: contentSchema });
 
-const personSchema = z.object({
-  id: idSchema,
-  username: z.string(),
-  /** The nickname in this server if there is one, otherwise the display name. */
-  name: z.string(),
-  accentColor: z.string().nullable(),
-});
-export type MessagePerson = z.infer<typeof personSchema>;
-
 export const linkPreviewSchema = z.object({
   url: z.string(),
   title: z.string().nullable(),
@@ -72,8 +66,9 @@ export const reactionSchema = z.object({
 
 export const messageSchema = z.object({
   id: idSchema,
-  serverId: idSchema,
-  channelId: idSchema,
+  /** Null in a conversation. */
+  serverId: idSchema.nullable(),
+  placeId: idSchema,
   clientNonce: idSchema,
   author: personSchema,
   content: z.string(),
@@ -137,14 +132,14 @@ export const emojiSchema = z
   .regex(new RegExp('^\\p{RGI_Emoji}$', 'v'), 'This is not an emoji');
 
 export const readSchema = z.object({ messageId: idSchema });
-export const channelUnreadSchema = z.object({
-  serverId: idSchema,
-  channelId: idSchema,
-  unread: z.boolean(),
-  /** Unread messages that mention the caller. Stops counting at 100. */
+export const unreadPlaceSchema = z.object({
+  /** Null for a conversation. */
+  serverId: idSchema.nullable(),
+  placeId: idSchema,
+  /** Unread messages that mention the caller, or all in a conversation. At most 100. */
   mentions: z.number(),
   /** The messages up to this position are read. No message needs to have this ID. */
   readUpTo: idSchema,
 });
-export type ChannelUnread = z.infer<typeof channelUnreadSchema>;
-export const unreadSchema = z.object({ channels: z.array(channelUnreadSchema) });
+export type UnreadPlace = z.infer<typeof unreadPlaceSchema>;
+export const unreadSchema = z.object({ places: z.array(unreadPlaceSchema) });

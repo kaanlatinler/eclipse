@@ -1,26 +1,30 @@
 import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
-  canWrite,
   type createMessageSchema,
   ErrorCode,
   MENTION,
   type Message,
   type MessagePage,
   type messageQuerySchema,
+  type ServerEvent,
+  type ServerEventData,
 } from '@eclipse/shared';
 import type { z } from 'zod';
 import { PrismaService } from '../database/prisma.service.js';
 import { isUniqueViolation } from '../database/unique-violation.js';
+import { ConversationsService } from '../conversations/conversations.service.js';
 import { FilesService } from '../files/files.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { ModerationLogService } from '../moderation/moderation-log.service.js';
 import {
-  type ChannelAccess,
-  forbidden,
-  PermissionService,
-} from '../permissions/permission.service.js';
+  type NewNotification,
+  NotificationsService,
+} from '../notifications/notifications.service.js';
+import { forbidden, PermissionService } from '../permissions/permission.service.js';
+import { inPlace, type Place, placeOf, PlacesService } from '../places/places.service.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
+import { SocialPolicy } from '../social/social-policy.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { LinkPreviewsService } from './link-previews.service.js';
 import { MessageReader } from './message-reader.js';
@@ -37,7 +41,11 @@ export class MessagesService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly places: PlacesService,
     private readonly permissions: PermissionService,
+    private readonly conversations: ConversationsService,
+    private readonly policy: SocialPolicy,
+    private readonly notifications: NotificationsService,
     private readonly reader: MessageReader,
     private readonly files: FilesService,
     private readonly previews: LinkPreviewsService,
@@ -48,20 +56,23 @@ export class MessagesService {
 
   async list(
     userId: string,
-    channelId: string,
+    placeId: string,
     { before, after, around, limit }: z.output<typeof messageQuerySchema>,
   ): Promise<MessagePage> {
-    const { access } = await this.permissions.forChannel(userId, channelId);
-    const options = { viewerId: userId, serverId: access.serverId };
+    const place = await this.places.find(userId, placeId);
+    const options = { viewerId: userId, serverId: place.serverId };
     const older = async (id: Prisma.UuidFilter | undefined, count: number) => {
       const rows = await this.reader.read(
-        { channelId, ...(id && { id }) },
+        { ...inPlace(place), ...(id && { id }) },
         { ...options, order: 'desc', take: count + 1 },
       );
       return { items: rows.slice(0, count).reverse(), more: rows.length > count };
     };
     const newer = async (id: Prisma.UuidFilter, count: number) => {
-      const rows = await this.reader.read({ channelId, id }, { ...options, take: count + 1 });
+      const rows = await this.reader.read(
+        { ...inPlace(place), id },
+        { ...options, take: count + 1 },
+      );
       return { items: rows.slice(0, count), more: rows.length > count };
     };
 
@@ -96,39 +107,41 @@ export class MessagesService {
 
   async create(
     userId: string,
-    channelId: string,
+    placeId: string,
     { clientNonce, content, replyToId, attachmentIds }: z.output<typeof createMessageSchema>,
   ): Promise<Message> {
-    const place = await this.permissions.forChannel(userId, channelId);
-    requireWrite(place);
-    const earlier = await this.sentBefore(place, clientNonce);
+    const before = await this.places.find(userId, placeId);
+    requireWrite(before);
+    const earlier = await this.sentBefore(before, clientNonce);
     if (earlier) return earlier;
-    if (attachmentIds.length > 0 && !place.permissions.has('ATTACH_FILES')) {
-      throw forbidden('You can’t attach files in this channel');
-    }
     await this.throttle.pace(SEND, userId);
 
-    let id: string;
+    let stored: { id: string; place: Place; notified: { id: string; userId: string }[] };
     try {
-      id = await this.prisma.$transaction(async (tx) => {
+      stored = await this.prisma.$transaction(async (tx) => {
         await this.files.claim(userId, attachmentIds, tx);
-        // IDs grow with time. One message after another per channel means that they also become
+        // IDs grow with time. One message after another per place means that they also become
         // visible in that order, so nobody who reads up to an ID can miss a smaller one.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${channelId}, 1))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${placeId}, 1))`;
         // Again after the wait, which may have cost the sender their access.
-        const now = await this.permissions.forChannel(userId, channelId, tx);
-        requireWrite(now);
-        const { userIds, everyone } = await this.mentionsIn(content, now, tx);
-        if (
-          replyToId &&
-          !(await tx.message.findFirst({ where: { id: replyToId, channelId, deletedAt: null } }))
-        ) {
-          throw gone('The message you are answering was deleted');
+        const place = await this.places.find(userId, placeId, tx);
+        requireWrite(place);
+        if (attachmentIds.length > 0 && !place.may.attach) {
+          throw forbidden('You can’t attach files here');
         }
-        const message = await tx.message.create({
+        const replyTo =
+          replyToId &&
+          (await tx.message.findFirst({
+            where: { ...inPlace(place), id: replyToId, deletedAt: null },
+            select: { authorId: true },
+          }));
+        if (replyToId && !replyTo) throw gone('The message you are answering was deleted');
+        const { userIds, everyone } = await this.mentionsIn(content, place, tx);
+        const { id } = await tx.message.create({
           data: {
-            scope: 'CHANNEL',
-            channelId,
+            ...(place.serverId
+              ? { scope: 'CHANNEL', channelId: placeId }
+              : { scope: 'DIRECT', direct: { create: { conversationId: placeId } } }),
             authorId: userId,
             clientNonce,
             content,
@@ -141,18 +154,25 @@ export class MessagesService {
           },
           select: { id: true },
         });
-        return message.id;
+        if (!place.serverId) await this.conversations.touch(placeId, tx);
+        const notified = await this.notifications.create(
+          await this.toNotify(id, place, userIds, replyTo ? replyTo.authorId : null, tx),
+          tx,
+        );
+        return { id, place, notified };
       });
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       // The same message, sent twice at the same moment.
-      const first = await this.sentBefore(place, clientNonce);
+      const first = await this.sentBefore(before, clientNonce);
       if (!first) throw error;
       return first;
     }
+    const { id, place, notified } = stored;
     const message = await this.one(id, place);
-    this.announce('message:created', message);
-    this.previews.add(message);
+    this.announce(place, 'message:created', message);
+    this.addPreviews(message);
+    await this.notifications.announce(notified);
     return message;
   }
 
@@ -163,6 +183,7 @@ export class MessagesService {
       const row = await lockMessage(messageId, tx);
       const place = await this.placeOf(userId, messageId, tx);
       if (row.authorId !== userId) throw forbidden('You can only edit your own messages');
+      // Otherwise an edit could still reach somebody who blocked the author.
       requireWrite(place);
       if (content === '' && row._count.attachments === 0) {
         throw new ApiError(
@@ -188,29 +209,29 @@ export class MessagesService {
       return place;
     });
     const message = await this.one(messageId, place);
-    this.announce('message:updated', message);
-    this.previews.add(message);
+    this.announce(place, 'message:updated', message);
+    this.addPreviews(message);
     return message;
   }
 
   /** The row stays, without content, so that answers to it still make sense. */
   async delete(userId: string, messageId: string): Promise<void> {
-    const { channel } = await this.placeOf(userId, messageId);
+    const place = await this.placeOf(userId, messageId);
     await this.throttle.pace(CHANGE, userId);
     const fileIds = await this.prisma.$transaction(async (tx) => {
       const { authorId } = await lockMessage(messageId, tx);
-      const { access, permissions } = await this.placeOf(userId, messageId, tx);
+      const { serverId, may } = await this.placeOf(userId, messageId, tx);
       if (authorId !== userId) {
-        if (!permissions.has('MANAGE_MESSAGES')) {
+        if (!serverId || !may.moderate) {
           throw forbidden('You can only delete your own messages');
         }
         await this.log.record(
           {
-            serverId: access.serverId,
+            serverId,
             actorId: userId,
             action: 'MESSAGE_REMOVED',
             targetUserId: authorId,
-            channelId: channel.id,
+            channelId: place.id,
           },
           tx,
         );
@@ -229,9 +250,10 @@ export class MessagesService {
         },
       });
       await tx.pinnedMessage.deleteMany({ where: { messageId } });
+      await this.notifications.withdraw({ messageId }, tx);
       return attachments.map(({ fileId }) => fileId);
     });
-    this.realtime.toChannel(channel.id, 'message:deleted', { channelId: channel.id, messageId });
+    this.tell(place, 'message:deleted', { placeId: place.id, messageId });
     if (fileIds.length > 0) {
       await this.files.discard(fileIds).catch((error: unknown) => {
         // Nobody can reach them any more, and the hourly cleanup tries again.
@@ -240,44 +262,66 @@ export class MessagesService {
     }
   }
 
-  /** Where a message is, for somebody who can see it. */
-  async placeOf(userId: string, messageId: string, db: Db = this.prisma): Promise<ChannelAccess> {
-    const message = await db.message.findFirst({
-      where: { id: messageId, deletedAt: null },
-      select: { channelId: true },
+  private addPreviews(message: Message): void {
+    const { id, author } = message;
+    this.previews.add(message, async () => {
+      // Whoever is in a conversation may have changed while the pages loaded.
+      const place = await this.placeOf(author.id, id).catch((error: unknown) => {
+        if (error instanceof NotFoundException) return null;
+        throw error;
+      });
+      if (place) this.announce(place, 'message:updated', await this.one(id, place));
     });
-    if (!message?.channelId) throw new NotFoundException();
-    return this.permissions.forChannel(userId, message.channelId, db);
   }
 
-  async one(id: string, { channel, access }: ChannelAccess): Promise<Message> {
+  /** Where a message is, for somebody who can see it. */
+  async placeOf(userId: string, messageId: string, db: Db = this.prisma): Promise<Place> {
+    const message = await db.message.findFirst({
+      where: { id: messageId, deletedAt: null },
+      select: { channelId: true, direct: { select: { conversationId: true } } },
+    });
+    if (!message) throw new NotFoundException();
+    return this.places.find(userId, placeOf(message), db);
+  }
+
+  async one(id: string, place: Place): Promise<Message> {
     const [message] = await this.reader.read(
-      { id, channelId: channel.id },
-      { viewerId: access.userId, serverId: access.serverId },
+      { ...inPlace(place), id },
+      { viewerId: place.viewerId, serverId: place.serverId },
     );
     if (!message) throw new NotFoundException();
     return message;
   }
 
-  announce(event: 'message:created' | 'message:updated', message: Message): void {
-    this.realtime.toChannel(message.channelId, event, message);
+  announce(place: Place, event: 'message:created' | 'message:updated', message: Message): void {
+    this.tell(place, event, message);
   }
 
-  private async sentBefore(place: ChannelAccess, clientNonce: string): Promise<Message | null> {
+  /** Reaches exactly the people who can see the place. */
+  tell<Event extends ServerEvent>(place: Place, event: Event, data: ServerEventData<Event>): void {
+    if (place.memberIds) this.realtime.toUsers(place.memberIds, event, data);
+    else this.realtime.toChannel(place.id, event, data);
+  }
+
+  private async sentBefore(place: Place, clientNonce: string): Promise<Message | null> {
     const earlier = await this.prisma.message.findUnique({
-      where: { authorId_clientNonce: { authorId: place.access.userId, clientNonce } },
+      where: { authorId_clientNonce: { authorId: place.viewerId, clientNonce } },
+      include: { direct: true },
     });
     if (!earlier) return null;
-    if (earlier.channelId !== place.channel.id || earlier.deletedAt) {
+    if (placeOf(earlier) !== place.id || earlier.deletedAt) {
       throw gone('This message was already sent and is no longer here');
     }
     return this.one(earlier.id, place);
   }
 
-  /** Only people who can see the channel are mentioned. The others would learn that it exists. */
+  /**
+   * Only people who can see the place are mentioned. The others would learn that it exists.
+   * Nobody is mentioned by somebody they blocked, or who blocked them.
+   */
   private async mentionsIn(
     content: string,
-    { channel, access, permissions }: ChannelAccess,
+    { viewerId, serverId, memberIds, may, id }: Place,
     tx: Db,
   ): Promise<{ userIds: string[]; everyone: boolean }> {
     const names = new Set(
@@ -285,29 +329,51 @@ export class MessagesService {
         name.toLowerCase().replace(/\.+$/, ''),
       ),
     );
-    const everyone = names.delete('everyone') && permissions.has('MENTION_EVERYONE');
+    const everyone = names.delete('everyone') && may.mentionEveryone;
     if (names.size === 0) return { userIds: [], everyone };
-    const members = await tx.serverMember.findMany({
+    const people = await tx.user.findMany({
       where: {
-        serverId: channel.serverId,
-        user: { username: { in: [...names].slice(0, MAX_MENTIONS) } },
+        username: { in: [...names].slice(0, MAX_MENTIONS) },
+        ...(serverId ? { memberships: { some: { serverId } } } : { id: { in: memberIds ?? [] } }),
       },
-      select: { userId: true },
+      select: { id: true },
     });
-    const visible = await this.permissions.visibleTo(
-      access.serverId,
-      members.map(({ userId }) => userId),
-      tx,
-    );
-    const userIds = [...visible].flatMap(([userId, channels]) =>
-      channels.includes(channel.id) ? [userId] : [],
-    );
-    return { userIds, everyone };
+    let userIds = people.map((person) => person.id);
+    if (serverId) {
+      const visible = await this.permissions.visibleTo(serverId, userIds, tx);
+      userIds = userIds.filter((userId) => visible.get(userId)?.includes(id));
+    }
+    const relations = await this.policy.between(viewerId, userIds, tx);
+    return { userIds: userIds.filter((userId) => !relations.get(userId)?.blocked), everyone };
+  }
+
+  /** In conversations, every message counts as unread, so nobody is notified on top. */
+  private async toNotify(
+    messageId: string,
+    { id: channelId, serverId, viewerId: actorId }: Place,
+    mentioned: string[],
+    answered: string | null,
+    tx: Db,
+  ): Promise<NewNotification[]> {
+    if (!serverId) return [];
+    const about = { serverId, channelId, messageId, actorId };
+    const entries: NewNotification[] = mentioned
+      .filter((userId) => userId !== actorId)
+      .map((userId) => ({ ...about, type: 'MENTION', userId }));
+    if (answered && answered !== actorId && !mentioned.includes(answered)) {
+      const visible = await this.permissions.visibleTo(serverId, [answered], tx);
+      const relation = (await this.policy.between(actorId, [answered], tx)).get(answered);
+      if (visible.get(answered)?.includes(channelId) && !relation?.blocked) {
+        entries.push({ ...about, type: 'REPLY', userId: answered });
+      }
+    }
+    return entries;
   }
 }
 
-function requireWrite({ channel, permissions }: ChannelAccess): void {
-  if (!canWrite(channel.type, permissions)) throw forbidden('You can’t write in this channel');
+function requireWrite({ may, serverId }: Place): void {
+  if (may.write) return;
+  throw forbidden(serverId ? 'You can’t write in this channel' : 'You can’t write to this person');
 }
 
 function gone(message: string): ApiError {

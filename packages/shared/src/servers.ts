@@ -1,19 +1,8 @@
 import { z } from 'zod';
 import { idSchema } from './ids.js';
+import { nameSchema } from './people.js';
 import { channelPermissionSchema, permissionSchema } from './permissions.js';
 
-/** One line of text. Control characters and invisible direction marks could disguise a name. */
-const nameSchema = (max: number) =>
-  z
-    .string()
-    .trim()
-    .min(1, 'Enter a name')
-    .max(max, `Use at most ${max} characters`)
-    .regex(
-      /^[^\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]*$/u,
-      'This name has characters that cannot be shown',
-    )
-    .regex(/[^\p{Cf}\p{Z}\p{M}]/u, 'Enter a name');
 /** Empty text means none. Tabs and line breaks are fine, other control characters are not. */
 const textSchema = (max: number) =>
   z
@@ -231,6 +220,7 @@ export const createInvitationSchema = z.object({
 export const invitationCodeSchema = z
   .string()
   .regex(/^[0-9A-Za-z]{12}$/, 'Enter the 12-character invitation code');
+export const sendInvitationSchema = z.object({ userId: idSchema });
 export const invitationPreviewSchema = z.object({
   serverName: z.string(),
   description: z.string().nullable(),
