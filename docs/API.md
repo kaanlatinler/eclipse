@@ -80,11 +80,14 @@ A place is a channel or a conversation. Their IDs are unique together, so messag
 | | |
 | --- | --- |
 | `POST /files`, `POST /files/:id/complete`, `GET /files/:id/url`, `DELETE /files/:id` | Signed upload, verification, signed download |
-| `POST /channels/:id/voice/token` | Join a voice channel |
-| `PATCH · DELETE /channels/:id/voice/participants/:userId` | Server mute, disconnect |
-| `POST /conversations/:id/calls`, `POST /calls/:id/token`, `POST /calls/:id/decline`, `POST /calls/:id/leave` | |
-| `POST /media/webhook` signed by LiveKit | |
-| `GET /notifications`, `PUT /notifications/read` | Mentions, answers, friend requests and server invitations, for 90 days. Checked again at each reading: what you can no longer see is not there |
+| `GET /servers/:id/voice` | Who is in the voice channels you can see |
+| `POST /channels/:id/voice` | Join. Returns the address of LiveKit and a token for it |
+| `DELETE /channels/:id/voice/:userId` | Take somebody below you out, with `MANAGE_MEMBERS` |
+| `POST /conversations/:id/call` | Join the call there, or start one. Returns the same |
+| `GET /calls`, `POST /calls/:id/decline` | Calls going on in your conversations, and whether they ring for you |
+| `PUT /voice/state`, `DELETE /voice` | Say that you are muted or not listening. Leave wherever you are |
+| `POST /media/webhook` | For LiveKit, which signs it |
+| `GET /notifications`, `PUT /notifications/read` | Mentions, answers, friend requests, server invitations and missed calls, for 90 days. Checked again at each reading: what you can no longer see is not there |
 | `GET · PUT /notification-settings` | `ALL`, `MENTIONS` or `NONE` for a server, a channel or a conversation. `null` returns to the default |
 | `POST /reports` | Report a user, message or server |
 
@@ -105,7 +108,7 @@ The client has two events: `session:refresh` with `{ token }`, answered with `{ 
 | Room | Events |
 | --- | --- |
 | `server` | `server:changed` with the server's ID, at most once a second. Something in it changed, or what you can see of it. The client reads the server again. The event says nothing else, so it cannot tell anybody about a hidden channel |
-| `channel` | `message:created`, `message:updated` (also for pins and link previews), `message:deleted`, `reaction:added`, `reaction:removed`, `typing:started` |
-| `user` | `read:updated`, `settings:changed`, `friends:changed`, `conversation:changed`, `presence:changed`, `notification:created`, `notifications:changed`, and the message events of conversations |
+| `channel` | `message:created`, `message:updated` (also for pins and link previews), `message:deleted`, `reaction:added`, `reaction:removed`, `typing:started`, `voice:changed` with everybody who is in the voice channel now |
+| `user` | `read:updated`, `settings:changed`, `friends:changed`, `conversation:changed`, `presence:changed`, `notification:created`, `notifications:changed`, `call:changed`, and the message events of conversations |
 
-Message events leave out reactions, because `mine` differs from person to person. Events that end in `changed` only say what to read again. Phase 6 adds events for calls. The exact shapes are in `packages/shared/src/events.ts`.
+Message events leave out reactions, because `mine` differs from person to person. Events that end in `changed` only say what to read again. The exact shapes are in `packages/shared/src/events.ts`.

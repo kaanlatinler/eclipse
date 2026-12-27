@@ -58,7 +58,7 @@ Escalation rules, checked inside the transaction that makes the change:
 
 An ID the caller may not see returns 404, the same as one that does not exist.
 
-`SocialPolicy` decides contact between two people and what one sees of the other. Every path uses it: friend requests, conversations, groups, server invitations and mentions, and calls from phase 6 on. A block cuts all of them, in both directions.
+`SocialPolicy` decides contact between two people and what one sees of the other. Every path uses it: friend requests, conversations, groups, server invitations and mentions, and calls. A block cuts all of them, in both directions.
 
 - Somebody can write in a conversation of two if the other person takes messages from them now, or has written there. So whoever was written to can answer, and a conversation opened in advance gives no right for later.
 - In a conversation of two, a block ends writing, editing, reacting, pinning and typing. Both can still read what they have, and delete their own messages.
@@ -70,6 +70,17 @@ An ID the caller may not see returns 404, the same as one that does not exist.
 - Whoever is added to a group sees its history. The app says so before.
 
 Platform administrators are a separate flag, set only from the server's command line. Their endpoints require it on every call and every action is logged.
+
+## Voice, video and screen sharing
+
+- Only the API knows LiveKit's secret. A ticket is good for one minute, one room and one identity, and says what its owner may send. Nobody may send data messages or change their name or rights in a room.
+- LiveKit opens no room for a token. Only the API does.
+- Losing `VIEW_CHANNEL` or `CONNECT`, leaving the server or group, a ban, a block in a conversation of two, and the end of the session each take the person out of the room, usually within a second and always within about 30. The old token is void then. Losing `SPEAK`, `USE_VIDEO` or `SHARE_SCREEN` stops what they are sending.
+- Who is in a voice channel is told only to people who can see that channel.
+- A call to somebody who blocked the caller does not start in a conversation of two. In a group it does, but does not ring for them, and leaves no missed call. The caller cannot tell this from somebody who ignores the call.
+- The webhook is accepted only with LiveKit's signature over its body, and is only a reason to look. What it says is not used.
+- Media is encrypted between each app and LiveKit, not from end to end: whoever runs the LiveKit server could listen.
+- The microphone and camera open only for a call or a test the person started, and close with it.
 
 ## Files
 
@@ -89,10 +100,10 @@ Only `http` and `https` on ports 80 and 443. Every address of the host must be p
 - `contextIsolation` on, `nodeIntegration` off, `sandbox` on, `webSecurity` on. Fuses disable `RunAsNode`, `NODE_OPTIONS` and the inspector, and enforce ASAR integrity.
 - The Content Security Policy allows scripts only from the app, and connections only to the configured API, LiveKit and storage hosts.
 - Navigation and new windows are denied. External `https`, `http` and `mailto` links open in the system browser after a check.
-- Permission requests are denied except camera, microphone, notifications, fullscreen and clipboard writes from the app's own origin.
+- Permission requests are denied, except microphone, camera and choosing a speaker for the app's own page. macOS asks the person as well.
 - Notifications of the operating system go through one IPC call with a length limit. They show text only if the person allows it, and none in “Do not disturb”.
 - Files are saved through one IPC call that accepts only URLs of the configured bucket.
-- Screen sharing: the main process lists sources and remembers what it offered. It accepts only an ID from that list, once.
+- Screen sharing: the main process lists sources and remembers what it offered. It accepts only an ID from that list, once, and the recording has to begin within ten seconds. Without a choice every request to record the screen is refused.
 - Message content is rendered as React nodes from a parser. `dangerouslySetInnerHTML` is banned by lint.
 - Deep links are parsed against a fixed set of routes, and never act without a click.
 - Updates: signed packages over HTTPS.
@@ -113,7 +124,7 @@ Only `http` and `https` on ports 80 and 443. Every address of the host must be p
 | SQL injection | Prisma parameters, tagged raw SQL only | Payload corpus on search |
 | Malicious upload | Agreement of extension, type and content | Mismatch and oversize corpus |
 | SSRF | Address pinning | Private, loopback, metadata and redirect cases |
-| Media without permission | Limited short tokens, room service enforcement | Listener cannot publish. A kicked user cannot rejoin |
+| Media without permission | Limited short tokens, room service enforcement | With real participants: a listener cannot publish, somebody who was removed cannot come back, a lost right stops the picture |
 
 ## Secrets
 

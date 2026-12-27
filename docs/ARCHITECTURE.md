@@ -100,12 +100,19 @@ Rooms: `user:<id>`, `server:<id>`, `channel:<id>`. A conversation has no room: i
 
 ## Media
 
-1. The client asks the API to join a voice channel or a call.
-2. The API checks access and returns a LiveKit token that lasts five minutes, for one room and one identity (`<userId>:<sessionId>`), with publish sources limited to what the user may use: microphone, camera, screen.
-3. The client connects to LiveKit. Signed LiveKit webhooks tell the API who is really in the room. Client claims are not used for occupancy.
-4. When a permission changes, or on a kick, ban or session revocation, the API updates or removes the participant through LiveKit's room service. LiveKit's `token_revocation` is enabled so a removed participant cannot rejoin with the old token.
+1. The client asks the API to join a voice channel or the call of a conversation. If no call goes on there, this starts one.
+2. The API checks access, opens the room and returns a ticket: a LiveKit token that lasts one minute, for one room and one identity (`<userId>:<sessionId>`), with publish sources limited to what the person may use: microphone, camera, screen. LiveKit renews it for as long as somebody is connected.
+3. The client connects to LiveKit. Somebody can be in one place at a time, on one device. Joining somewhere else ends the first.
+4. From then on one function decides, `RoomsService.inspect`. It asks LiveKit who is in the room, removes whoever may not be there, takes away what somebody may no longer send, stores who is inside in Redis, and tells the others. It does not trust what happened before, so it can run at any time. It runs when a signed LiveKit webhook arrives, when access to a server or conversation changes, when a session ends, shortly after each ticket, and every 30 seconds in any case. A lost webhook or event therefore costs time, not safety. With several API instances, one of them takes each room.
+5. Whoever is removed cannot return with the old token, because LiveKit's `token_revocation` is on.
 
-LiveKit nodes share Redis and scale horizontally. One room lives on one node.
+Whether somebody is muted or does not listen is their own word, and only shown to others. Camera and screen are read from LiveKit.
+
+A call rings for 45 seconds. Between two people it ends when one of them goes. In a group it goes on while anybody is there. Whoever does not answer finds a missed call in their notifications. Sound and video never pass through the API or Socket.IO.
+
+In the app, `voice/session.ts` holds the connection and `voice/voice.ts` the state around it. LiveKit's client repairs short interruptions itself. If the connection is gone for good, the app asks for a new ticket, several times over about a minute.
+
+LiveKit nodes share Redis and scale horizontally. One room lives on one node. [MEDIA-DEPLOYMENT.md](MEDIA-DEPLOYMENT.md) says how to run it.
 
 ## Files
 

@@ -1,0 +1,49 @@
+# Production. docs/MEDIA-DEPLOYMENT.md explains it. Replace every example.com.
+# Not in this file: LIVEKIT_KEYS="<key>: <secret>", REDIS_PASSWORD,
+# LIVEKIT_TURN_CERT and LIVEKIT_TURN_KEY come from the environment.
+
+# Signaling and the API of LiveKit, without TLS. Only the reverse proxy may reach it.
+port: 7880
+bind_addresses: ['127.0.0.1']
+redis:
+  address: 127.0.0.1:6379
+
+rtc:
+  # Media goes straight to these ports, encrypted by WebRTC. No proxy can stand in between.
+  port_range_start: 50000
+  port_range_end: 60000
+  tcp_port: 7881
+  # Finds the public address of a host behind NAT, as with most cloud providers.
+  use_external_ip: true
+
+# For people whose network lets nothing out but web traffic. LiveKit gives everybody a login of
+# their own that ends after minutes, so this is no open relay.
+turn:
+  enabled: true
+  domain: turn.example.com
+  udp_port: 3478
+  # LiveKit always tells clients to come to port 443. Nginx passes on what is meant for `domain`,
+  # with a line in front that says who it is from.
+  tls_port: 5349
+  proxy_protocol: true
+  relay_range_start: 30000
+  relay_range_end: 40000
+
+room:
+  # Rooms exist only when the API creates them.
+  auto_create: false
+# Somebody who was removed cannot come back with the token they had.
+token_revocation:
+  enabled: true
+
+webhook:
+  # The key from LIVEKIT_KEYS.
+  api_key: eclipse
+  urls: ['http://127.0.0.1:4000/v1/media/webhook']
+
+# Scrape it from inside only.
+prometheus:
+  port: 6789
+logging:
+  level: info
+  json: true
