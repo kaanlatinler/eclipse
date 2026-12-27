@@ -47,6 +47,11 @@ Escalation rules, checked inside the transaction that makes the change:
 - An actor grants only permissions the actor has. Only the owner grants `ADMINISTRATOR`.
 - The owner cannot be kicked, banned, demoted or leave. Ownership moves only by transfer, with the current password.
 
+- Channel overrides follow the same rules: only for roles and members below the actor, and only for permissions the actor has in that channel. Taking a permission away needs it too.
+- A channel that leaves its category, or whose category is deleted, keeps the category's overrides as its own. A private channel never opens because of a move.
+- Deleting or transferring a server needs the current password.
+- An invitation that is unknown, expired, revoked, used up, or closed to a banned person gives one and the same answer.
+
 An ID the caller may not see returns 404, the same as one that does not exist.
 
 `SocialPolicy` decides contact between two people and is used by every path: friend requests, direct messages, group invitations, server invitations, call invitations and mentions. A block cuts all of them, in both directions.

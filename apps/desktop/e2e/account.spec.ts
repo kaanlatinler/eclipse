@@ -32,6 +32,8 @@ async function signIn(): Promise<void> {
   await button('Sign in').click();
 }
 
+const openAccount = () => button('Your account').click();
+
 const post = (path: string, body: object) =>
   fetch(`${API_URL}/v1${path}`, {
     method: 'POST',
@@ -66,6 +68,7 @@ test('lets somebody who closed the app verify later', async () => {
   await page.getByLabel('Password').fill(password);
   await page.getByLabel('Code').fill(code);
   await button('Verify email').click();
+  await openAccount();
   await expect(heading(`l_${username}`)).toBeVisible();
   await button('Sign out').click();
   await expect(heading('Sign in to Eclipse')).toBeVisible();
@@ -93,6 +96,7 @@ test('registers, verifies the email and gets in', async () => {
   const code = await codeFrom(email, 'Verify');
   await page.getByLabel('Code').fill(code.toLowerCase().replace('-', ' '));
   await button('Verify email').click();
+  await openAccount();
   await expect(heading(username)).toBeVisible();
 });
 
@@ -129,10 +133,11 @@ test('after a restart, stays signed in only where the token can be protected', a
   const { staysSignedIn } = await page.evaluate(() => window.eclipse.getAppInfo());
   await app.close();
   ({ app, page } = await launch(profile));
+  if (!staysSignedIn) await signIn();
+  await openAccount();
   if (staysSignedIn) {
     await expect(heading(username)).toBeVisible();
   } else {
-    await signIn();
     await expect(page.getByText('This computer has no keyring')).toBeVisible();
   }
   // Still one device, not one per start.
@@ -174,6 +179,7 @@ test('lists devices and signs one out', async () => {
   await app.close();
   ({ app, page } = await launch(profile));
   if (!(await page.evaluate(() => window.eclipse.getAppInfo())).staysSignedIn) await signIn();
+  await openAccount();
 
   await expect(section('Devices').getByRole('listitem')).toHaveCount(2);
   await button('Sign out Old laptop').click();
@@ -218,6 +224,7 @@ test('resets a forgotten password', async () => {
   await expect(page.getByText('Your password is changed')).toBeVisible();
   await page.getByLabel('Password').fill(password);
   await button('Sign in').click();
+  await openAccount();
   await expect(heading(username)).toBeVisible();
 });
 
@@ -229,6 +236,7 @@ test('signs out, and refuses a wrong password', async () => {
   await button('Sign in').click();
   await expect(page.getByRole('alert')).toBeVisible();
   await signIn();
+  await openAccount();
   await expect(heading(username)).toBeVisible();
 });
 

@@ -42,7 +42,7 @@ docs/
 
 ## Backend modules
 
-Each module owns its tables. Another module reads or writes them only through the owner's exported service.
+Each module owns its tables. Another module reads or writes them only through the owner's exported service. There is one exception: `PermissionService` reads `servers`, `members` and `channels` itself, because every module depends on it and it must see one consistent state.
 
 | Module | Owns |
 | --- | --- |

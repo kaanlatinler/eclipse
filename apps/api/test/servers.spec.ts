@@ -383,7 +383,13 @@ describe('servers', () => {
           const target = targets[(slot + (slot < targets.length ? 0 : 1)) % targets.length];
           return state === 0 || !target
             ? []
-            : [{ ...target, permission, effect: state === 1 ? 'ALLOW' : 'DENY' }];
+            : [
+                {
+                  ...target,
+                  permission,
+                  effect: state === 1 ? ('ALLOW' as const) : ('DENY' as const),
+                },
+              ];
         }).flat();
       for (const base of [[], [...permissions]]) {
         const subject = {
