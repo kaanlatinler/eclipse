@@ -24,7 +24,8 @@ export type RevokeReason =
   | 'password_changed'
   | 'password_reset'
   | 'email_changed'
-  | 'account_closed';
+  | 'account_closed'
+  | 'suspended';
 
 type Tokens = z.infer<typeof tokensSchema>;
 type Device = z.infer<typeof deviceSchema>;

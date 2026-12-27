@@ -313,7 +313,8 @@ describe('messaging', () => {
       await b.next('server:changed');
       await say(owner, room, 'without Mira');
       expect((await a.next('message:created')).content).toBe('without Mira');
-      expect(b.news).toEqual([]);
+      // That they were removed, and nothing that was said since.
+      expect(b.news).toEqual(['notification:created']);
 
       const newcomer = await join();
       const c = await listen(newcomer, other);

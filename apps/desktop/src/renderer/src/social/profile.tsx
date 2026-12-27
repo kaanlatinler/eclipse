@@ -14,6 +14,7 @@ import { OpenDialog } from '../components/dialog.js';
 import { Loadable } from '../components/loadable.js';
 import { api } from '../lib/api.js';
 import { go } from '../lib/navigation.js';
+import { Report } from '../moderation/report.js';
 import { changePeople, keepConversation, userQuery } from './queries.js';
 
 const useProfile = create<{ userId: string | null }>(() => ({ userId: null }));
@@ -138,6 +139,11 @@ function Actions({ user }: { user: User }) {
             onConfirm={() => changePeople('PUT', `/blocks/${id}`)}
           />
         )}
+        <Report
+          target={{ type: 'USER', id }}
+          title={`Report ${name}`}
+          trigger={<Button variant="quiet">Report</Button>}
+        />
       </div>
       {act.error && (
         <p role="alert" className="text-flare mt-3">

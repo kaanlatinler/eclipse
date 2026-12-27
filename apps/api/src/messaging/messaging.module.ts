@@ -31,5 +31,6 @@ import { ReadingService } from './reading.service.js';
     ReactionsService,
     ReadingService,
   ],
+  exports: [MessagesService],
 })
 export class MessagingModule {}

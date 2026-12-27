@@ -86,9 +86,13 @@ export async function change(
   try {
     await api({ method, path, body });
   } finally {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['server', serverId] }),
-      queryClient.invalidateQueries({ queryKey: serversQuery.queryKey }),
-    ]);
+    await reload(serverId);
   }
+}
+
+export async function reload(serverId: string): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['server', serverId] }),
+    queryClient.invalidateQueries({ queryKey: serversQuery.queryKey }),
+  ]);
 }

@@ -10,5 +10,6 @@ import { SocialPolicyModule } from './social-policy.module.js';
   imports: [ConversationsModule, NotificationsModule, PresenceModule, SocialPolicyModule],
   controllers: [SocialController],
   providers: [FriendsService],
+  exports: [FriendsService],
 })
 export class SocialModule {}

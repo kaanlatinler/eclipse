@@ -13,8 +13,10 @@ export const notificationSchema = z.object({
     'FRIEND_ACCEPTED',
     'SERVER_INVITATION',
     'MISSED_CALL',
+    'MODERATION',
   ]),
-  actor: personSchema,
+  /** Null for moderation: nobody is told which moderator it was. */
+  actor: personSchema.nullable(),
   server: placeSchema.nullable(),
   channel: placeSchema.nullable(),
   /** The beginning of the message, for mentions and replies. */
@@ -23,6 +25,8 @@ export const notificationSchema = z.object({
   invitationCode: z.string().nullable(),
   /** For missed calls. */
   conversationId: idSchema.nullable(),
+  /** What a moderator did. Without a server it was somebody who runs Eclipse. */
+  moderation: z.enum(['MEMBER_KICKED', 'MEMBER_BANNED', 'MESSAGE_REMOVED']).nullable(),
   read: z.boolean(),
   createdAt: z.iso.datetime(),
 });

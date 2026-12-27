@@ -222,7 +222,7 @@ describe('social', () => {
     expect(await unread(mira)).toEqual([]);
     const answer = await say(mira, room.id, 'something');
     await say(kaan, room.id, 'an answer', { replyToId: answer.id });
-    expect((await notifications(mira)).items.map(({ actor }) => actor.id)).not.toContain(
+    expect((await notifications(mira)).items.map(({ actor }) => actor?.id)).not.toContain(
       idOf(kaan),
     );
     // Who was blocked is not told, and sees nothing private.
@@ -601,7 +601,11 @@ describe('social', () => {
       await owner.send('delete', `/messages/${first.id}`).expect(204);
       expect((await notifications(kaan)).items).toHaveLength(2);
       await owner.send('delete', `${path}/members/${idOf(kaan)}`).expect(204);
-      expect(await notifications(kaan)).toEqual({ items: [], nextCursor: null, unread: 0 });
+      // All that is left says that they were removed.
+      expect(await notifications(kaan)).toMatchObject({
+        unread: 1,
+        items: [{ type: 'MODERATION', moderation: 'MEMBER_KICKED' }],
+      });
       await kaan
         .send('put', '/notification-settings', { kind: 'CHANNEL', targetId: room.id, level: 'ALL' })
         .expect(404);

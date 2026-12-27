@@ -43,13 +43,15 @@ type Db = Prisma.TransactionClient;
 export interface NewNotification {
   type: NotificationType & Notification['type'];
   userId: string;
-  actorId: string;
+  /** Who it is from. Only what moderators do comes from nobody. */
+  actorId?: string;
   serverId?: string;
   channelId?: string;
   messageId?: string;
   invitationId?: string;
   conversationId?: string;
   callId?: string;
+  moderationId?: string;
 }
 
 const parts = {
@@ -58,6 +60,7 @@ const parts = {
   channel: { select: { id: true, name: true } },
   message: { select: { id: true, content: true } },
   invitation: true,
+  moderation: { select: { action: true } },
 } satisfies Prisma.NotificationInclude;
 type Row = Prisma.NotificationGetPayload<{ include: typeof parts }>;
 
@@ -220,7 +223,7 @@ export class NotificationsService implements OnApplicationBootstrap, OnModuleDes
         },
       ],
       // One may have been made in the same moment as the block.
-      actorId: { notIn: await this.policy.blockedBy(userId) },
+      OR: [{ actorId: null }, { actorId: { notIn: await this.policy.blockedBy(userId) } }],
     };
   }
 
@@ -246,13 +249,14 @@ function present({
   channel,
   message,
   invitation,
+  moderation,
   ...row
 }: Row): Notification | null {
-  if (!actor) return null;
+  if (!actor && !moderation) return null;
   return {
     id: row.id,
     type: row.type as Notification['type'],
-    actor: presentPerson(actor),
+    actor: actor && presentPerson(actor),
     server,
     channel,
     message: message && {
@@ -261,6 +265,7 @@ function present({
     },
     invitationCode: invitation && isUsable(invitation) ? invitation.code : null,
     conversationId: row.conversationId,
+    moderation: moderation && (moderation.action as Notification['moderation']),
     read: row.readAt !== null,
     createdAt: row.createdAt.toISOString(),
   };

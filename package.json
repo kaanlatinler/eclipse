@@ -12,6 +12,7 @@
     "services:up": "docker compose --env-file .env -f infra/docker/compose.dev.yml up -d --wait",
     "services:down": "docker compose --env-file .env -f infra/docker/compose.dev.yml down",
     "db:migrate": "pnpm --filter @eclipse/api db:migrate",
+    "admin": "pnpm --filter @eclipse/api admin",
     "dev:api": "pnpm --filter @eclipse/shared build && pnpm --filter @eclipse/api dev",
     "dev:desktop": "pnpm --filter @eclipse/shared build && pnpm --filter @eclipse/desktop dev",
     "build": "pnpm -r build",

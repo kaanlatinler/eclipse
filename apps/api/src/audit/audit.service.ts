@@ -19,12 +19,21 @@ export type AuditEvent =
   | 'password.reset'
   | 'email.change_requested'
   | 'email.changed'
-  | 'server.deleted';
+  | 'server.deleted'
+  | 'admin.granted'
+  | 'admin.revoked'
+  | 'admin.report_resolved'
+  | 'admin.report_file_opened'
+  | 'admin.message_removed'
+  | 'admin.user_suspended'
+  | 'admin.user_reinstated'
+  | 'admin.server_deleted';
 
 export interface AuditEntry {
   event: AuditEvent;
   userId: string;
-  ip: string;
+  /** Null for what is done on the server's command line. */
+  ip: string | null;
   metadata?: Prisma.InputJsonObject;
 }
 

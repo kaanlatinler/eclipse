@@ -156,8 +156,22 @@ export class FilesService {
     const message = file?.attachment?.message;
     if (!file || !message) throw new NotFoundException();
     await this.places.find(userId, placeOf(message));
+    return this.sign(file);
+  }
+
+  /** For somebody the caller has allowed to see it for another reason than its message. */
+  async signedUrl(id: string): Promise<z.output<typeof fileUrlSchema>> {
+    const file = await this.prisma.storedFile.findFirst({ where: { id, status: 'READY' } });
+    if (!file) throw new NotFoundException();
+    return this.sign(file);
+  }
+
+  private async sign({
+    storageKey,
+    mimeType,
+    originalName,
+  }: StoredFile): Promise<z.output<typeof fileUrlSchema>> {
     const expiresAt = new Date(Date.now() + DOWNLOAD_URL_SECONDS * 1000).toISOString();
-    const { storageKey, mimeType, originalName } = file;
     return { url: await this.storage.signDownload(storageKey, mimeType, originalName), expiresAt };
   }
 

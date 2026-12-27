@@ -5,6 +5,7 @@ export * from './files.js';
 export * from './ids.js';
 export * from './messages.js';
 export * from './meta.js';
+export * from './moderation.js';
 export * from './notifications.js';
 export * from './people.js';
 export * from './permissions.js';

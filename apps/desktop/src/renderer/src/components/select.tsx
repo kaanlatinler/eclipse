@@ -5,13 +5,15 @@ export function Select({
   label,
   className,
   ...props
-}: ComponentProps<'select'> & { label: string }) {
+}: ComponentProps<'select'> & ({ label: string } | { label?: never; 'aria-label': string })) {
   const id = useId();
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block font-medium">
-        {label}
-      </label>
+      {label && (
+        <label htmlFor={id} className="mb-1.5 block font-medium">
+          {label}
+        </label>
+      )}
       <select
         id={id}
         className={cn(

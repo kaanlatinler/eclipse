@@ -63,7 +63,8 @@ export function notifyOfMessage(message: ServerEventData<'message:created'>, sel
 }
 
 export function notifyOf(notification: Notification): void {
-  const title = `${notification.actor.name} ${describe(notification)}`;
+  const { actor } = notification;
+  const title = `${actor ? `${actor.name} ` : ''}${describe(notification)}`;
   const text = POINTS_TO_MESSAGE.has(notification.type)
     ? (notification.message?.excerpt ?? null)
     : null;

@@ -26,5 +26,6 @@ import { ServersService } from './servers.service.js';
   ],
   controllers: [ServersController, InvitationsController],
   providers: [ServersService, MembersService, InvitationsService],
+  exports: [ServersService],
 })
 export class ServersModule {}

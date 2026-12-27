@@ -10,6 +10,7 @@ import type { z } from 'zod';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ModerationLogService } from '../moderation/moderation-log.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import {
   forbidden,
   PermissionService,
@@ -27,6 +28,7 @@ export class MembersService {
     private readonly log: ModerationLogService,
     private readonly policy: SocialPolicy,
     private readonly presence: PresenceService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async list(
@@ -117,24 +119,32 @@ export class MembersService {
     });
   }
 
-  kick(userId: string, serverId: string, targetId: string): Promise<void> {
-    return this.permissions.change(userId, serverId, async (tx, access) => {
+  async kick(userId: string, serverId: string, targetId: string): Promise<void> {
+    const notified = await this.permissions.change(userId, serverId, async (tx, access) => {
       requirePermission(access, 'KICK_MEMBERS');
       requireOutranks(access, (await this.permissions.forServer(targetId, serverId, tx)).rank);
       await remove(serverId, targetId, tx);
-      await this.log.record(
+      const moderationId = await this.log.record(
         { serverId, actorId: userId, action: 'MEMBER_KICKED', targetUserId: targetId },
         tx,
       );
+      return this.tellOf(moderationId, targetId, serverId, tx);
     });
+    await this.notifications.announce(notified);
   }
 
   /** Works on somebody who already left, too, but says nothing about people who were never here. */
-  ban(userId: string, serverId: string, targetId: string, reason: string | null): Promise<void> {
-    return this.permissions.change(userId, serverId, async (tx, access) => {
+  async ban(
+    userId: string,
+    serverId: string,
+    targetId: string,
+    reason: string | null,
+  ): Promise<void> {
+    const notified = await this.permissions.change(userId, serverId, async (tx, access) => {
       requirePermission(access, 'BAN_MEMBERS');
       const where = { serverId_userId: { serverId, userId: targetId } };
-      if (await tx.serverMember.findUnique({ where })) {
+      const member = await tx.serverMember.findUnique({ where });
+      if (member) {
         requireOutranks(access, (await this.permissions.forServer(targetId, serverId, tx)).rank);
         await remove(serverId, targetId, tx);
       } else if (
@@ -155,11 +165,23 @@ export class MembersService {
         create: { serverId, userId: targetId, bannedById: userId, reason },
         update: { bannedById: userId, reason },
       });
-      await this.log.record(
+      const moderationId = await this.log.record(
         { serverId, actorId: userId, action: 'MEMBER_BANNED', targetUserId: targetId, reason },
         tx,
       );
+      // Whoever had left already need not hear of it. Changing the reason is no news either.
+      return member ? this.tellOf(moderationId, targetId, serverId, tx) : [];
     });
+    await this.notifications.announce(notified);
+  }
+
+  private tellOf(
+    moderationId: string,
+    userId: string,
+    serverId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<{ id: string; userId: string }[]> {
+    return this.notifications.create([{ type: 'MODERATION', userId, serverId, moderationId }], tx);
   }
 
   unban(userId: string, serverId: string, targetId: string): Promise<void> {

@@ -259,13 +259,13 @@ export class RolesService {
     return present(role);
   }
 
-  private record(
+  private async record(
     { serverId, userId }: Access,
     action: 'ROLE_CREATED' | 'ROLE_UPDATED' | 'ROLE_DELETED',
     details: Prisma.InputJsonObject,
     tx: Db,
   ): Promise<void> {
-    return this.log.record({ serverId, actorId: userId, action, details }, tx);
+    await this.log.record({ serverId, actorId: userId, action, details }, tx);
   }
 }
 
