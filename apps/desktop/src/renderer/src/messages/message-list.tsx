@@ -1,4 +1,12 @@
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  Component,
+  Fragment,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { Message } from '@eclipse/shared';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { Avatar } from '../components/avatar.js';
@@ -63,6 +71,7 @@ export function MessageList(props: MessageListProps) {
       aria-label="Message history"
       className="flex min-h-0 grow flex-col-reverse overflow-y-auto pb-4 focus-visible:outline-none"
     >
+      <KeepPlace scroller={scroller} timeline={timeline} />
       <Edge
         key={`end ${timeline.newer ?? ''}`}
         onSeen={(seen) => {
@@ -138,6 +147,46 @@ export function MessageList(props: MessageListProps) {
       )}
     </div>
   );
+}
+
+interface KeepPlaceProps {
+  scroller: RefObject<HTMLDivElement | null>;
+  timeline: Timeline;
+}
+interface Spot {
+  element: Element;
+  top: number;
+}
+
+/**
+ * What somebody reads stays where it is when messages below it come or go. The browser does the
+ * same on its own, but not where the list begins or ends. A class, because only this way React
+ * tells before it changes the page.
+ */
+class KeepPlace extends Component<KeepPlaceProps> {
+  override getSnapshotBeforeUpdate(before: KeepPlaceProps): Spot | null {
+    const list = this.props.scroller.current;
+    if (!list || before.timeline === this.props.timeline) return null;
+    // Whoever is at the newest message follows the conversation.
+    if (before.timeline.newer === null && list.scrollTop > -1) return null;
+    const { top } = list.getBoundingClientRect();
+    for (const element of list.querySelectorAll('[data-message]')) {
+      const box = element.getBoundingClientRect();
+      if (box.bottom > top) return { element, top: box.top };
+    }
+    return null;
+  }
+
+  override componentDidUpdate(_before: KeepPlaceProps, _state: unknown, spot: Spot | null): void {
+    const list = this.props.scroller.current;
+    if (!list || !spot?.element.isConnected) return;
+    const moved = spot.element.getBoundingClientRect().top - spot.top;
+    if (Math.abs(moved) >= 1) list.scrollTop += moved;
+  }
+
+  override render(): null {
+    return null;
+  }
 }
 
 /** Folds away what somebody wrote whom the person has blocked, until they ask for it. */

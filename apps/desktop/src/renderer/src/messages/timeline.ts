@@ -7,7 +7,8 @@ import type { Message, MessagePage, ServerEventData } from '@eclipse/shared';
 export type Timeline = MessagePage;
 type SharedMessage = ServerEventData<'message:created'>;
 
-const MOST_ITEMS = 1000;
+/** More would make scrolling and typing slow. The other end is loaded again when it is needed. */
+const MOST_ITEMS = 300;
 
 /** IDs begin with their time, so comparing them compares age. */
 export const isAfter = (a: string, b: string) => a > b;
@@ -103,11 +104,17 @@ export function refresh(
 export function prepend(timeline: Timeline, page: MessagePage): Timeline {
   const [first] = timeline.items;
   const items = page.items.filter(({ id }) => !first || isAfter(first.id, id));
-  return { ...timeline, items: [...items, ...timeline.items], older: page.older };
+  const all = [...items, ...timeline.items];
+  const kept = all.slice(0, MOST_ITEMS);
+  const newer = kept.length < all.length ? (kept.at(-1)?.id ?? null) : timeline.newer;
+  return { items: kept, older: page.older, newer };
 }
 
 export function append(timeline: Timeline, page: MessagePage): Timeline {
   const last = timeline.items.at(-1);
   const items = page.items.filter(({ id }) => !last || isAfter(id, last.id));
-  return { ...timeline, items: [...timeline.items, ...items], newer: page.newer };
+  const all = [...timeline.items, ...items];
+  const kept = all.slice(-MOST_ITEMS);
+  const older = kept.length < all.length ? (kept[0]?.id ?? null) : timeline.older;
+  return { items: kept, older, newer: page.newer };
 }

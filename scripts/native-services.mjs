@@ -4,7 +4,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, readdir } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { createRequire } from 'node:module';
@@ -29,27 +29,27 @@ const DOWNLOADS = {
   weed: {
     'windows-x64': [
       'https://github.com/seaweedfs/seaweedfs/releases/download/4.59/windows_amd64.zip',
-      '',
+      '319d9bcf31f5b3bf011519c141a7670cb03db219240353c5a5703f72f8a94481',
     ],
     'darwin-arm64': [
       'https://github.com/seaweedfs/seaweedfs/releases/download/4.59/darwin_arm64.tar.gz',
-      '',
+      'a4264d3e8aacc785be75a8e1b6407724c0d9d64dd398f0ba9d02846be3cdde67',
     ],
   },
   mailpit: {
     'windows-x64': [
       'https://github.com/axllent/mailpit/releases/download/v1.35.1/mailpit-windows-amd64.zip',
-      '',
+      '9d2c3cff5066130b4ec441a6d4e8bc53bc291ad9eaaab640ae120f912d708d27',
     ],
     'darwin-arm64': [
       'https://github.com/axllent/mailpit/releases/download/v1.35.1/mailpit-darwin-arm64.tar.gz',
-      '',
+      'b4a10f859ceaef30f19aa320571a4ea0c885d127e67dcede2bb4da66dd15443a',
     ],
   },
   'livekit-server': {
     'windows-x64': [
       'https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_windows_amd64.zip',
-      '',
+      'e97e314cde8907ed0a99aebca43f569f9e1ddb0a04e995c37bd04c4acf202734',
     ],
   },
 };
@@ -131,13 +131,20 @@ async function startPostgres() {
   const program = (file) => join(native, 'bin', windows ? `${file}.exe` : file);
   const how = ['--username=eclipse', '--auth=scram-sha-256', '--encoding=UTF8', '--locale=C'];
   run(program('initdb'), [`--pgdata=${data}`, `--pwfile=${password}`, ...how]);
-  const options = `-c listen_addresses=127.0.0.1 -c port=5432 -c unix_socket_directories=''`;
+  const settings = [
+    "listen_addresses = '127.0.0.1'",
+    'port = 5432',
+    "unix_socket_directories = ''",
+  ];
+  appendFileSync(join(data, 'postgresql.conf'), `\n${settings.join('\n')}\n`);
   const log = join(home, 'postgres.log');
-  run(
-    program('pg_ctl'),
-    ['start', '--wait', `--pgdata=${data}`, `--log=${log}`, `--options=${options}`],
-    { stdio: 'ignore' },
-  );
+  // Also lets go of the rights of an administrator, with which Postgres refuses to run.
+  const starting = ['start', '--wait', `--pgdata=${data}`, `--log=${log}`];
+  try {
+    run(program('pg_ctl'), starting, { stdio: 'ignore' });
+  } catch (error) {
+    throw new Error(`postgres did not start:\n${readFileSync(log, 'utf8')}`, { cause: error });
+  }
   const { default: pg } = await import(
     pathToFileURL(createRequire(join(root, 'apps/api/package.json')).resolve('pg')).href
   );
