@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, type RefObject, useState } from 'react';
 import { type Channel, type Message, searchQuerySchema } from '@eclipse/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
@@ -6,6 +6,7 @@ import { Button } from '../components/button.js';
 import { Field } from '../components/field.js';
 import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
+import { cn } from '../lib/cn.js';
 import { useSettled } from '../lib/use-settled.js';
 import { useBlocked } from '../social/queries.js';
 import type { Place, SearchScope } from './place-view.js';
@@ -19,19 +20,21 @@ interface PanelProps {
   onOpen: (message: Message) => void;
 }
 
-function Panel({
+export function Panel({
   title,
   onClose,
+  className = 'w-88 max-lg:w-72',
   children,
 }: {
   title: string;
+  className?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
   return (
     <aside
       aria-label={title}
-      className="border-line flex min-h-0 w-88 shrink-0 flex-col border-l"
+      className={cn('border-line flex min-h-0 shrink-0 flex-col border-l', className)}
       onKeyDown={({ key }) => {
         if (key === 'Escape') onClose();
       }}
@@ -62,7 +65,12 @@ export function PinsPanel({ place, onClose, onOpen }: PanelProps & { place: Plac
   );
 }
 
-export function SearchPanel({ scope, onClose, onOpen }: PanelProps & { scope: SearchScope }) {
+export function SearchPanel({
+  scope,
+  field,
+  onClose,
+  onOpen,
+}: PanelProps & { scope: SearchScope; field: RefObject<HTMLInputElement | null> }) {
   const [text, setText] = useState('');
   const { data: q } = searchQuerySchema.shape.q.safeParse(useSettled(text));
   const found = useInfiniteQuery({ ...searchQuery(scope.path, q ?? ''), enabled: q !== undefined });
@@ -71,6 +79,7 @@ export function SearchPanel({ scope, onClose, onOpen }: PanelProps & { scope: Se
     <Panel title="Search" onClose={onClose}>
       <Field
         label={`Messages in ${scope.name}`}
+        ref={field}
         type="search"
         autoFocus
         value={text}

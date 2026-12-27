@@ -50,7 +50,7 @@ function DialogContent({
       <Radix.Overlay className="fixed inset-0 z-30 bg-black/60" />
       <Radix.Content
         {...(!description && { 'aria-describedby': undefined })}
-        className="bg-penumbra border-line fixed top-1/2 left-1/2 z-30 max-h-[90vh] w-105 -translate-1/2 overflow-y-auto rounded-2xl border p-6 shadow-2xl"
+        className="bg-penumbra border-line fixed top-1/2 left-1/2 z-30 max-h-[90vh] w-105 -translate-1/2 overflow-y-auto rounded-2xl border p-6 shadow-2xl focus-visible:outline-none"
       >
         <Radix.Title className="mb-5 text-lg font-semibold">{title}</Radix.Title>
         {description && (

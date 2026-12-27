@@ -159,6 +159,7 @@ export function startLive(selfId: string): () => void {
   });
   on('server:changed', ({ serverId }) => {
     invalidate('servers');
+    invalidate('channels');
     invalidate('server', serverId);
     invalidate('unread');
   });

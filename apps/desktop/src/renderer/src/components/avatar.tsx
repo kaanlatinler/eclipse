@@ -1,16 +1,22 @@
+import { useState } from 'react';
 import type { Presence } from '@eclipse/shared';
 import { cn } from '../lib/cn.js';
+import { usePicture } from '../lib/pictures.js';
 
 interface AvatarProps {
   name: string;
-  color?: string | null;
+  color?: string | null | undefined;
+  /** The ID of the picture. Without one, or until it is there, the letters are shown. */
+  picture?: string | null | undefined;
   /** Shown as a small moon at the edge. */
   presence?: Presence;
   className?: string;
 }
 
-/** The first letters of a name on a disc of the person's color. */
-export function Avatar({ name, color, presence, className }: AvatarProps) {
+/** The picture, or the first letters of a name, on a disc of the person's color. */
+export function Avatar({ name, color, picture, presence, className }: AvatarProps) {
+  const url = usePicture(picture);
+  const [broken, setBroken] = useState<string | null>(null);
   const letters = name
     .split(/\s+/)
     .slice(0, 2)
@@ -27,6 +33,17 @@ export function Avatar({ name, color, presence, className }: AvatarProps) {
       style={color ? { boxShadow: `inset 0 0 0 2px ${color}` } : undefined}
     >
       {letters}
+      {url && url !== broken && (
+        <img
+          src={url}
+          alt=""
+          draggable={false}
+          className={cn('absolute rounded-full object-cover', color ? 'inset-0.75' : 'inset-0')}
+          onError={() => {
+            setBroken(url);
+          }}
+        />
+      )}
       {presence && (
         <PresenceMoon
           presence={presence}

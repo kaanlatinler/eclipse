@@ -11,7 +11,8 @@
     "build": "electron-vite build",
     "postinstall": "install-electron",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
-    "test:e2e": "playwright test --trace off"
+    "test:e2e": "playwright test --trace off",
+    "package": "electron-vite build && electron-builder --config electron-builder.config.mjs --publish never"
   },
   "devDependencies": {
     "@eclipse/config": "workspace:*",
@@ -27,6 +28,8 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "electron-updater": "6.8.11",
     "electron-vite": "6.0.0",
     "livekit-client": "2.26.3",
     "lucide-react": "1.96.0",
@@ -40,5 +43,8 @@
     "vite": "8.4.5",
     "zod": "catalog:",
     "zustand": "5.1.1"
-  }
+  },
+  "author": "Eclipse",
+  "homepage": "https://github.com/kaanlatinler/eclipse",
+  "desktopName": "eclipse.desktop"
 }

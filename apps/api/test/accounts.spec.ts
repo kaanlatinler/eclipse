@@ -559,8 +559,7 @@ describe('accounts', () => {
         victim.ip = ip;
         answers.push((await victim.login()).status);
       }
-      expect(answers.slice(0, 30).every((status) => status === 401)).toBe(true);
-      expect(answers[30]).toBe(429);
+      expect(answers).toEqual([...Array<number>(30).fill(401), 429]);
     });
 
     it('limits mail to one inbox, whoever asks', async () => {

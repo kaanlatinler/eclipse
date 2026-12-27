@@ -68,6 +68,7 @@ test('lets somebody who closed the app verify later', async () => {
   await page.getByLabel('Password').fill(password);
   await page.getByLabel('Code').fill(code);
   await button('Verify email').click();
+  await button('Skip this').click();
   await openAccount();
   await expect(heading(`l_${username}`)).toBeVisible();
   await button('Sign out').click();
@@ -96,6 +97,7 @@ test('registers, verifies the email and gets in', async () => {
   const code = await codeFrom(email, 'Verify');
   await page.getByLabel('Code').fill(code.toLowerCase().replace('-', ' '));
   await button('Verify email').click();
+  await button('Skip this').click();
   await openAccount();
   await expect(heading(username)).toBeVisible();
 });

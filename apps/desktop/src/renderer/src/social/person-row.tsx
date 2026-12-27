@@ -19,6 +19,7 @@ export function PersonRow({
       <Avatar
         name={person.name}
         color={person.accentColor}
+        picture={person.avatar}
         {...(contact && { presence: contact.presence })}
       />
       <div className="min-w-0 flex-1">

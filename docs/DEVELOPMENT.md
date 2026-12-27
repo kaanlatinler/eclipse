@@ -33,7 +33,7 @@ The tests give each app a made-up camera and microphone. To try calls alone, run
 | `pnpm typecheck` | TypeScript in every package |
 | `pnpm build` | Shared package, API, desktop |
 | `pnpm test` | API unit and integration tests. Needs the services running and migrated |
-| `pnpm test:e2e` | Desktop end-to-end tests. Needs the services and `pnpm build`, and port 4000 free. On Linux without a display, run them through `apps/desktop/e2e/with-display.sh`, which needs `xvfb` and `openbox` |
+| `pnpm test:e2e` | Desktop end-to-end tests. Needs the services and `pnpm build`, and port 4000 free. On Linux without a display, run them through `apps/desktop/e2e/with-display.sh`, which needs `xvfb`, `openbox` and `xdotool` |
 | `pnpm services:down` | Stop the services and keep their data |
 
 The end-to-end tests run with Chromium's sandbox on, so they do not run as root. If Linux refuses to start the sandbox:
@@ -63,7 +63,16 @@ On Linux the tests use the desktop keyring when there is one. Without one they c
 | `LIVEKIT_URL` | API | Where clients connect. Must be `wss://` in production |
 | `LIVEKIT_API_URL` | API | Where the API reaches LiveKit, if that is another address |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | API, LiveKit | The key pair that both share |
+| `ECLIPSE_UPDATE_URL` | Desktop build | Optional. The https folder with the installers and the `latest*.yml` files. Without it the app does not update itself |
 | `ECLIPSE_API_URL`, `ECLIPSE_STORAGE_URL`, `ECLIPSE_MEDIA_URL` | Desktop build | Fixed into the build. Must be https, or wss for LiveKit, unless it is a loopback address. The storage address includes the bucket, such as `https://files.example.com/eclipse`. The media address is the `LIVEKIT_URL` of the API |
+
+## Installers
+
+`pnpm build`, then `pnpm --filter @eclipse/desktop package` makes the installers for the system it runs on, in `apps/desktop/release`: NSIS on Windows, DMG and ZIP on macOS, AppImage and deb on Linux. It publishes nothing.
+
+To release an update, raise the version in `apps/desktop/package.json`, build with `ECLIPSE_UPDATE_URL`, and put everything from `release` that has the new version, together with the `latest*.yml` files, into that folder. The `.yml` files go last.
+
+Installers are unsigned until `electron-builder` finds a certificate: `CSC_LINK` and `CSC_KEY_PASSWORD`, and for notarization on macOS `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. macOS refuses to update an unsigned app.
 
 ## Database changes
 

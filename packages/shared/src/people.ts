@@ -21,5 +21,7 @@ export const personSchema = z.object({
   /** The nickname in this server if there is one, otherwise the display name. */
   name: z.string(),
   accentColor: z.string().nullable(),
+  /** The picture, for `POST /files/pictures`. */
+  avatar: idSchema.nullable(),
 });
 export type Person = z.infer<typeof personSchema>;

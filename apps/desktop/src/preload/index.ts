@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { type EclipseBridge, IpcChannel, NOTIFICATION_CLICKED } from '../shared/ipc.js';
+import {
+  type EclipseBridge,
+  INVITATION_ARRIVED,
+  IpcChannel,
+  MUTE_PRESSED,
+  NOTIFICATION_CLICKED,
+  UPDATE_CHANGED,
+} from '../shared/ipc.js';
 
 const bridge: EclipseBridge = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannel.getAppInfo),
@@ -13,6 +20,28 @@ const bridge: EclipseBridge = {
     // Without the event, which would hand the page more than the ID.
     ipcRenderer.on(NOTIFICATION_CLICKED, (_event, id: string) => {
       callback(id);
+    });
+  },
+  getDesktopSettings: () => ipcRenderer.invoke(IpcChannel.getDesktopSettings),
+  changeDesktopSettings: (change) => ipcRenderer.invoke(IpcChannel.changeDesktopSettings, change),
+  setUnread: (count) => ipcRenderer.invoke(IpcChannel.setUnread, count),
+  takeInvitation: () => ipcRenderer.invoke(IpcChannel.takeInvitation),
+  onInvitation: (callback) => {
+    ipcRenderer.on(INVITATION_ARRIVED, () => {
+      callback();
+    });
+  },
+  onMutePressed: (callback) => {
+    ipcRenderer.on(MUTE_PRESSED, () => {
+      callback();
+    });
+  },
+  getUpdateState: () => ipcRenderer.invoke(IpcChannel.getUpdateState),
+  checkForUpdates: () => ipcRenderer.invoke(IpcChannel.checkForUpdates),
+  installUpdate: () => ipcRenderer.invoke(IpcChannel.installUpdate),
+  onUpdateChanged: (callback) => {
+    ipcRenderer.on(UPDATE_CHANGED, () => {
+      callback();
     });
   },
   listScreens: () => ipcRenderer.invoke(IpcChannel.listScreens),

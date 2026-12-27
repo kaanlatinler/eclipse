@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -11,6 +12,7 @@ import {
 } from '@nestjs/common';
 import {
   type Channel,
+  type channelListSchema,
   channelOrderSchema,
   createChannelSchema,
   updateChannelSchema,
@@ -25,6 +27,11 @@ const id = { schema: idSchema };
 @Controller()
 export class ChannelsController {
   constructor(private readonly channels: ChannelsService) {}
+
+  @Get('channels')
+  async listAll(@CurrentAuth() { userId }: Auth): Promise<z.output<typeof channelListSchema>> {
+    return { channels: await this.channels.listAll(userId) };
+  }
 
   @Post('servers/:serverId/channels')
   create(

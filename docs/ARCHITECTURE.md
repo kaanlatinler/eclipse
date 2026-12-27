@@ -120,13 +120,15 @@ LiveKit nodes share Redis and scale horizontally. One room lives on one node. [M
 1. The client declares name, type, size and purpose. The API checks permission, quota, extension and size, creates a `PENDING` file and returns a signed `PUT` bound to that size, type and generated key.
 2. The client uploads, then calls complete.
 3. The API copies the object to a new key that nobody can write to, and reads the size and leading bytes of the copy. A mismatch between content, declared type and extension deletes it.
-4. Only a `READY` file owned by the sender can be attached. Downloads need access to the message, and return a signed URL that lasts minutes.
+4. Only a `READY` file owned by the sender can be attached, or become the picture of the person or of a server they manage. A replaced picture is deleted. Downloads need access to the message, and return a signed URL that lasts minutes.
 
 ## Desktop
 
 - **main**: windows, tray, deep links, updates, notifications, the refresh token, screen-source selection.
 - **preload**: a small typed bridge, one function per operation. The main process checks the sender and the arguments of every call.
-- **renderer**: served from `app://eclipse`. TanStack Query holds server state, Zustand holds UI and media state, and one socket module writes events into the query cache.
+- Settings of the computer, with the place of the window, are in `preferences.json` in the app's data folder. Everything about the person is on the server.
+- `electron-updater` loads a new version in the background. It is installed when the person quits, or at once if they ask.
+- **renderer**: served from `app://eclipse`. TanStack Query holds server state, Zustand holds UI and media state, and one socket module writes events into the query cache. `lib/shortcuts.ts` lists every key, and the list in the app is made from it. An error while drawing a page is caught there, and the rest goes on.
 
 ## Deployment
 

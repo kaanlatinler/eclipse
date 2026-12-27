@@ -85,7 +85,7 @@ function MemberRow({ member, server, selfId }: RowProps) {
       (can('MANAGE_MEMBERS') || can('MANAGE_ROLES') || can('KICK_MEMBERS') || can('BAN_MEMBERS')));
   return (
     <li className="hover:bg-penumbra -mx-3 flex min-h-14 items-center gap-3 rounded-lg px-3 py-2">
-      <Avatar name={nameOf(member)} color={member.accentColor} />
+      <Avatar name={nameOf(member)} color={member.accentColor} picture={member.avatar} />
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2">
           <button

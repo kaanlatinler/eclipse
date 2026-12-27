@@ -17,7 +17,7 @@ interface MessageListProps {
   /** What to show where the history begins. */
   beginning: string;
   timeline: Timeline;
-  self: { id: string; name: string; accentColor: string | null };
+  self: { id: string; name: string; accentColor: string | null; avatar: string | null };
   rights: Rights;
   /** Where reading stopped before the place was opened. */
   readUpTo: string | null;
@@ -202,7 +202,12 @@ function OutgoingRow({
   const { clientNonce, content, attachments, error } = message;
   return (
     <li className="mt-3 grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-3 px-5 py-0.5">
-      <Avatar name={self.name} color={self.accentColor} className="size-10 opacity-60" />
+      <Avatar
+        name={self.name}
+        color={self.accentColor}
+        picture={self.avatar}
+        className="size-10 opacity-60"
+      />
       <div className="min-w-0">
         <p className="font-semibold opacity-60">{self.name}</p>
         <div className="opacity-60">

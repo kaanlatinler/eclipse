@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { resolve } from 'node:path';
+import { expect, type Locator, test } from '@playwright/test';
 import { Backend } from './harness.js';
 import { password, Player } from './player.js';
 
@@ -123,6 +124,40 @@ test('gives a role that opens the server’s tools, and takes it back', async ()
   await expect(owner.list('Members').getByText('Greeter')).toHaveCount(0);
   // The guest did nothing. The tool disappears by itself.
   await expect(guest.button('Invitations')).toHaveCount(0);
+});
+
+test('gives a server and a person a picture that others see', async () => {
+  /** The size of the picture itself, which is there only once it has loaded. */
+  const widthIn = (place: Locator) =>
+    place.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth);
+  const choose = async ({ page }: Player, file: string) => {
+    await page.getByLabel('File with the picture').setInputFiles(file);
+  };
+  const icon = resolve(import.meta.dirname, '../resources/icon.png');
+
+  await owner.go('Server settings');
+  await choose(owner, import.meta.filename);
+  await expect(owner.page.getByRole('alert')).toHaveText(/not a picture/);
+  await choose(owner, icon);
+  await expect(owner.button('Remove picture')).toBeVisible();
+  const servers = guest.page.getByRole('navigation', { name: 'Servers' });
+  await expect.poll(() => widthIn(servers.getByRole('listitem'))).toBe(256);
+
+  await guest.button('Your account').click();
+  await choose(guest, icon);
+  await expect(guest.button('Remove picture')).toBeVisible();
+  await expect.poll(() => widthIn(guest.button('Your account'))).toBe(256);
+  await owner.go('Members');
+  const row = owner.list('Members').getByRole('listitem').filter({ hasText: guest.username });
+  await expect.poll(() => widthIn(row)).toBe(256);
+
+  await owner.go('Server settings');
+  await owner.button('Remove picture').click();
+  await expect(owner.button('Choose a picture')).toBeVisible();
+  // Only the guest's own picture is left.
+  await expect(servers.locator('img')).toHaveCount(1);
+  await owner.go('Members');
+  await guest.button('Umbra').click();
 });
 
 test('bans, shows why, and lifts the ban', async () => {

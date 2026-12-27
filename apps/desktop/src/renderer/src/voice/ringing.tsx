@@ -100,7 +100,12 @@ function Ring({
     >
       <div className="flex items-center gap-3.5">
         <span className="shadow-corona/60 rounded-full shadow-[0_0_24px_2px]">
-          <Avatar name={caller} color={startedBy.accentColor} className="size-12 text-base" />
+          <Avatar
+            name={caller}
+            color={startedBy.accentColor}
+            picture={startedBy.avatar}
+            className="size-12 text-base"
+          />
         </span>
         <div className="min-w-0">
           <p className="truncate text-base font-semibold">{caller}</p>

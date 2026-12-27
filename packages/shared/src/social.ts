@@ -11,6 +11,9 @@ export const audienceSchema = z.enum(['EVERYONE', 'SHARED_SERVERS', 'FRIENDS', '
 export type Audience = z.infer<typeof audienceSchema>;
 
 export const settingsSchema = z.object({
+  density: z.enum(['COMFORTABLE', 'COMPACT']),
+  /** Whether the person has been through the first steps. */
+  onboarded: z.boolean(),
   chosenPresence: chosenPresenceSchema,
   friendRequestsFrom: audienceSchema,
   directMessagesFrom: audienceSchema,

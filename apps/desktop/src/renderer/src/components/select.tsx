@@ -1,4 +1,4 @@
-import { type ComponentProps, useId } from 'react';
+import { type ComponentProps, useId, useState } from 'react';
 import { cn } from '../lib/cn.js';
 
 export function Select({
@@ -24,10 +24,31 @@ export function Select({
   );
 }
 
-export function Checkbox({ label, ...props }: ComponentProps<'input'> & { label: string }) {
+export function Checkbox({
+  label,
+  checked,
+  onChange,
+  ...props
+}: ComponentProps<'input'> & { label: string }) {
+  // Shown the moment it is clicked. What is saved arrives a little later, and wins if it differs.
+  const [shown, setShown] = useState(checked);
+  const [saved, setSaved] = useState(checked);
+  if (saved !== checked) {
+    setSaved(checked);
+    setShown(checked);
+  }
   return (
     <label className="flex items-center gap-2.5 py-1 has-disabled:opacity-50">
-      <input type="checkbox" className="accent-violet size-4" {...props} />
+      <input
+        type="checkbox"
+        className="accent-violet size-4"
+        {...props}
+        {...(checked !== undefined && { checked: shown })}
+        onChange={(event) => {
+          setShown(event.target.checked);
+          onChange?.(event);
+        }}
+      />
       {label}
     </label>
   );

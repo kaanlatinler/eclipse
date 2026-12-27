@@ -1,5 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { banListSchema, Member, memberPageSchema, memberQuerySchema } from '@eclipse/shared';
+import type {
+  banListSchema,
+  Member,
+  memberPageSchema,
+  memberQuerySchema,
+  Presence,
+} from '@eclipse/shared';
 import type { z } from 'zod';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -10,6 +16,8 @@ import {
   requireOutranks,
   requirePermission,
 } from '../permissions/permission.service.js';
+import { PresenceService } from '../presence/presence.service.js';
+import { SocialPolicy } from '../social/social-policy.service.js';
 
 @Injectable()
 export class MembersService {
@@ -17,6 +25,8 @@ export class MembersService {
     private readonly prisma: PrismaService,
     private readonly permissions: PermissionService,
     private readonly log: ModerationLogService,
+    private readonly policy: SocialPolicy,
+    private readonly presence: PresenceService,
   ) {}
 
   async list(
@@ -44,7 +54,19 @@ export class MembersService {
       orderBy: { userId: 'asc' },
       take: limit + 1,
     });
-    const items = rows.slice(0, limit).map(present);
+    const relations = await this.policy.between(
+      userId,
+      rows.map((row) => row.userId),
+    );
+    const presence = await this.presence.seen(relations);
+    if (rows.some((row) => row.userId === userId)) {
+      presence.set(userId, await this.presence.own(userId));
+    }
+    const items = rows.slice(0, limit).map((row) => {
+      const relation = relations.get(row.userId);
+      const open = row.userId === userId || this.policy.allows(relation, 'profileVisibleTo');
+      return present(row, presence.get(row.userId) ?? 'OFFLINE', open);
+    });
     return { items, nextCursor: rows.length > limit ? (items.at(-1)?.userId ?? null) : null };
   }
 
@@ -189,16 +211,23 @@ type Row = Prisma.ServerMemberGetPayload<{
   include: { roles: true; user: { select: { username: true; profile: true } } };
 }>;
 
-function present({ userId, nickname, joinedAt, roles, user }: Row): Member {
+function present(
+  { userId, nickname, joinedAt, roles, user }: Row,
+  presence: Presence,
+  /** Whether the profile may be seen. */
+  open: boolean,
+): Member {
   const { username, profile } = user;
   return {
     userId,
     username,
     displayName: profile?.displayName ?? username,
     nickname,
-    bio: profile?.bio ?? null,
+    presence,
+    bio: open ? (profile?.bio ?? null) : null,
     accentColor: profile?.accentColor ?? null,
-    customStatus: profile?.customStatus ?? null,
+    avatar: profile?.avatarFileId ?? null,
+    customStatus: open ? (profile?.customStatus ?? null) : null,
     roleIds: roles.map(({ roleId }) => roleId),
     joinedAt: joinedAt.toISOString(),
   };

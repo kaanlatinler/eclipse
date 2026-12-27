@@ -14,6 +14,7 @@ import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
 import { ApiError } from '../lib/api.js';
 import { cn } from '../lib/cn.js';
+import { neighbour, useShortcut } from '../lib/shortcuts.js';
 import { type Place, PlaceView } from '../messages/place-view.js';
 import { NotifyAbout } from '../social/notify-about.js';
 import { voiceQuery } from '../voice/queries.js';
@@ -23,6 +24,7 @@ import { BansPage } from './bans-page.js';
 import { CHANNEL_TYPES, ChannelList, inOrder, isWritten } from './channel-list.js';
 import { ChannelsPage } from './channels-page.js';
 import { InvitationsPage } from './invitations-page.js';
+import { MembersPanel } from './members-panel.js';
 import { MembersPage } from './members-page.js';
 import { serverPath, serverQuery } from './queries.js';
 import { Occupants } from './occupants.js';
@@ -96,6 +98,12 @@ function Loaded({
   const openChannel = (id: string, messageId?: string) => {
     setChosen({ channelId: id, ...(messageId && { messageId }) });
   };
+  const step = (by: 1 | -1) => () => {
+    const next = neighbour(written, ({ id }) => id === channel?.id, by);
+    if (next) openChannel(next.id);
+  };
+  useShortcut('previousPlace', step(-1));
+  useShortcut('nextPlace', step(1));
   const arriveAt = chosen && 'messageId' in chosen ? (chosen.messageId ?? null) : null;
   return (
     <div className="grid h-full grid-cols-[15rem_minmax(0,1fr)]">
@@ -163,6 +171,7 @@ function Loaded({
           self={self}
           arriveAt={arriveAt}
           onOpenPlace={openChannel}
+          members={(close) => <MembersPanel server={server} onClose={close} />}
         >
           <Dialog
             trigger={<IconButton label="Channel notifications" Icon={Bell} />}

@@ -62,7 +62,12 @@ export function PeoplePicker({ without = [], chosen, onChange }: PeoplePickerPro
                     );
                   }}
                 />
-                <Avatar name={person.name} color={person.accentColor} className="size-8 text-xs" />
+                <Avatar
+                  name={person.name}
+                  color={person.accentColor}
+                  picture={person.avatar}
+                  className="size-8 text-xs"
+                />
                 <span className="truncate font-medium">{person.name}</span>
                 <span className="text-muted truncate text-xs">@{person.username}</span>
               </label>

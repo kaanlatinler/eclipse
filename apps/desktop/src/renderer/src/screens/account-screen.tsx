@@ -3,17 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   changeEmailSchema,
   changePasswordSchema,
-  colorSchema,
   confirmEmailChangeSchema,
   confirmPasswordSchema,
   type SelfUser,
   selfUserSchema,
   type SessionInfo,
   sessionListSchema,
-  updateProfileSchema,
 } from '@eclipse/shared';
+import type { AppInfo } from '../../../shared/ipc.js';
 import { Laptop, LogOut } from 'lucide-react';
-import { z } from 'zod';
 import { Button } from '../components/button.js';
 import { Dialog, DialogClose } from '../components/dialog.js';
 import { Field } from '../components/field.js';
@@ -21,17 +19,19 @@ import { Form } from '../components/form.js';
 import { Section } from '../components/section.js';
 import { api, setSelf, updateSelf } from '../lib/api.js';
 import { useForm } from '../lib/use-form.js';
+import { DesktopSection } from './desktop-section.js';
 import { Preferences } from '../social/preferences.js';
+import { OwnPicture, ProfileForm } from './own-profile.js';
 import { CodeField } from './auth-screen.js';
 
 const post = (path: string, body: object) => api({ method: 'POST', path, body });
 
 interface AccountScreenProps {
   self: SelfUser;
-  staysSignedIn: boolean;
+  info: AppInfo;
 }
 
-export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
+export function AccountScreen({ self, info }: AccountScreenProps) {
   const signOut = useMutation({
     mutationFn: () => window.eclipse.signOut(),
     onSettled: () => {
@@ -57,16 +57,18 @@ export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
             Sign out
           </Button>
         </header>
-        {!staysSignedIn && (
+        {!info.staysSignedIn && (
           <p className="bg-raised mt-6 rounded-lg px-4 py-3">
             This computer has no keyring, so Eclipse can’t save your session safely. You’ll sign in
             again each time you start it.
           </p>
         )}
         <Section title="Profile">
-          <Profile self={self} />
+          <OwnPicture self={self} />
+          <ProfileForm self={self} submit="Save profile" />
         </Section>
         <Preferences />
+        <DesktopSection info={info} />
         <Section title="Email">
           <ChangeEmail />
         </Section>
@@ -90,56 +92,6 @@ export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
         </Section>
       </div>
     </div>
-  );
-}
-
-const profileForm = updateProfileSchema.extend({
-  accentColor: colorSchema.or(z.literal('').transform(() => null)),
-});
-
-function Profile({ self }: { self: SelfUser }) {
-  const [saved, setSaved] = useState(false);
-  const form = useForm(profileForm, async (body) => {
-    setSaved(false);
-    updateSelf(
-      await api({ method: 'PATCH', path: '/users/me/profile', body, schema: selfUserSchema }),
-    );
-    setSaved(true);
-  });
-  return (
-    <Form form={form} submit="Save profile">
-      <Field
-        label="Display name"
-        name="displayName"
-        autoComplete="off"
-        defaultValue={self.displayName}
-        error={form.errors['displayName']}
-      />
-      <Field
-        label="Status"
-        name="customStatus"
-        autoComplete="off"
-        defaultValue={self.customStatus ?? ''}
-        error={form.errors['customStatus']}
-      />
-      <Field
-        label="About you"
-        name="bio"
-        autoComplete="off"
-        defaultValue={self.bio ?? ''}
-        error={form.errors['bio']}
-      />
-      <Field
-        label="Color"
-        name="accentColor"
-        autoComplete="off"
-        placeholder="#9583f5"
-        hint="The ring around your picture. Empty for none."
-        defaultValue={self.accentColor ?? ''}
-        error={form.errors['accentColor']}
-      />
-      {saved && <p role="status">Profile saved.</p>}
-    </Form>
   );
 }
 

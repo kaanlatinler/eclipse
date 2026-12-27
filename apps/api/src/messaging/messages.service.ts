@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import {
   type createMessageSchema,
   ErrorCode,
@@ -37,8 +37,6 @@ type Db = Prisma.TransactionClient;
 
 @Injectable()
 export class MessagesService {
-  private readonly logger = new Logger(MessagesService.name);
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly places: PlacesService,
@@ -254,12 +252,7 @@ export class MessagesService {
       return attachments.map(({ fileId }) => fileId);
     });
     await this.tell(place, 'message:deleted', { placeId: place.id, messageId });
-    if (fileIds.length > 0) {
-      await this.files.discard(fileIds).catch((error: unknown) => {
-        // Nobody can reach them any more, and the hourly cleanup tries again.
-        this.logger.error('Deleting files failed', error instanceof Error ? error.stack : error);
-      });
-    }
+    if (fileIds.length > 0) await this.files.discardLeftovers(fileIds);
   }
 
   private addPreviews(message: Message): void {

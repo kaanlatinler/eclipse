@@ -1,6 +1,6 @@
 # Status
 
-**Current phase: 6, voice and video. People talk in voice channels, call each other alone and in groups, show their camera and share their screen. The complete interface comes next.**
+**Current phase: 7, the complete desktop app. Pictures, going anywhere by keyboard, first steps, tray, invitation links and updates. Reports and moderation come next.**
 
 A feature is marked done only after a test has exercised it, not when its code exists.
 
@@ -12,9 +12,9 @@ A feature is marked done only after a test has exercised it, not when its code e
 | 3 | Profiles, servers, members, roles, permissions, invitations, channels | Done |
 | 4 | Messages: real time, edits, replies, reactions, attachments, unread, search | Done |
 | 5 | Friends, blocks, direct and group conversations, notifications | Done |
-| 6 | Voice, video, group calls, screen sharing, tested with several real clients | In review |
-| 7 | Complete desktop interface and native integration | Next |
-| 8 | Reports, moderation, administration | |
+| 6 | Voice, video, group calls, screen sharing, tested with several real clients | Done |
+| 7 | Complete desktop interface and native integration | In review |
+| 8 | Reports, moderation, administration | Next |
 | 9 | Full test suite, security review, profiling, platform checks | |
 | 10 | Production Compose, installers, updates, backup and restore drill | |
 
@@ -45,20 +45,22 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Voice and calls on the server, with real LiveKit participants: who gets in, what they may send, being taken out by a lost right, kick, ban, block or ended session, not coming back with an old token even if they were not connected, the limit of a channel, Redis losing its data, ringing somebody again and again, one place at a time, ringing, answering, declining, missing, and groups.
 - Three people in three running apps with made-up cameras and microphones: hearing each other, muting, three cameras at once, a shared screen, a moderator taking somebody out, calls between two and in a group of three, push to talk, changing devices during a call, an API that is away while somebody joins. By hand: LiveKit restarting during a call, after which all three came back in about a second, and muting at six moments of a repaired connection, after which nothing was sent.
 - TURN with the production settings, on one machine: video through UDP, and through TLS on port 443 with UDP blocked.
-- Not yet run on Windows or macOS.
+- Pictures: type, size and exact dimensions, somebody else's file, a file of another kind, replacing, removing, cleanup. In two running apps: a server and a person get a picture that the other one sees.
+- The desktop app itself: closing to the tray, invitation links, the global mute key, coming back after a crash of the interface, and where the window opens. First steps of a new account, finding servers, channels and people by keyboard, moving between places, the member panel, compact view, and a page that fails while the rest goes on.
+- Updating, by hand on Linux: an installed AppImage found the next version on a local server, loaded it, replaced itself and started again.
+- Not yet run on Windows or macOS. Installers for them are configured but not built. The deb is built but not installed anywhere.
 
 ## Known limitations
 
 - End-to-end encryption is not planned for the first version. The server can read messages.
 - Clients are desktop only.
-- A new display name shows up for others when they load the server or its messages again.
+- A new display name or picture shows up for others when they load the server or its messages again.
 - Push to talk works only while the window of Eclipse is in front.
 - Sharing a screen does not share the sound of the computer.
 - On Linux with Wayland, screen sharing depends on the desktop's own dialog and is not tested.
 - Search finds whole words, not parts of them.
 - Reporting a message comes with phase 8, where somebody can act on the report.
 - A link preview is lost if the API stops in the seconds before it is ready.
-- Server icons and avatars are not built yet.
 - Somebody whose connection crashes is shown as online for up to 75 seconds, and in lists that are already open until those are read again.
 - Passwords are not checked against lists of leaked ones, and there is no second factor.
 - An email is lost if the API stops in the seconds before it is delivered. Asking for another code solves it.

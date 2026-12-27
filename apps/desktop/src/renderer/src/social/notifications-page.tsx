@@ -127,7 +127,7 @@ function Entry({ notification }: { notification: Notification }) {
   }[type];
   return (
     <li className={cn('flex items-center gap-3 rounded-xl px-4 py-3', !read && 'bg-violet/10')}>
-      <Avatar name={actor.name} color={actor.accentColor} />
+      <Avatar name={actor.name} color={actor.accentColor} picture={actor.avatar} />
       <div className="min-w-0 flex-1">
         <p>
           <button

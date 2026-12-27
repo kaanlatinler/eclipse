@@ -113,9 +113,9 @@ function Outside({
       {members.length > 0 ? (
         <>
           <ul aria-label="People here" className="flex max-w-120 flex-wrap justify-center gap-3">
-            {members.map(({ id, name, accentColor }) => (
+            {members.map(({ id, name, accentColor, avatar }) => (
               <li key={id} title={name}>
-                <Avatar name={name} color={accentColor} className="size-12" />
+                <Avatar name={name} color={accentColor} picture={avatar} className="size-12" />
                 <span className="sr-only">{name}</span>
               </li>
             ))}
@@ -151,13 +151,13 @@ function sentence(members: VoiceMember[]): string {
 /** The server needs a moment to list the person. Their own state is known here at once. */
 function withSelf(
   members: VoiceMember[],
-  { id, username, displayName, accentColor }: SelfUser,
+  { id, username, displayName, accentColor, avatar }: SelfUser,
   { muted, deafened, view }: ReturnType<typeof useVoice.getState>,
 ): VoiceMember[] {
   const { camera, screen } = view;
   const known = members.find((member) => member.id === id);
   const self = {
-    ...(known ?? { id, username, name: displayName, accentColor }),
+    ...(known ?? { id, username, name: displayName, accentColor, avatar }),
     muted,
     deafened,
     camera,
@@ -191,7 +191,7 @@ function TileView({
   large: boolean;
   onPin: () => void;
 }) {
-  const { id, name, accentColor, muted, deafened } = member;
+  const { id, name, accentColor, avatar, muted, deafened } = member;
   const track = pictureOf(id, isScreen ? 'screen' : 'camera');
   const label = isScreen ? `${name}’s screen` : name;
   const states = [
@@ -225,6 +225,7 @@ function TileView({
             <Avatar
               name={name}
               color={accentColor}
+              picture={avatar}
               className={large ? 'size-28 text-4xl' : 'size-14 text-lg'}
             />
           </span>

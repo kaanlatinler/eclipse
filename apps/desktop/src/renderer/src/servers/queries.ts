@@ -1,5 +1,6 @@
 import {
   banListSchema,
+  channelListSchema,
   invitationListSchema,
   memberPageSchema,
   overridesSchema,
@@ -16,6 +17,15 @@ export const serversQuery = queryOptions({
   queryKey: ['servers'],
   queryFn: async ({ signal }) =>
     (await api({ method: 'GET', path: '/servers', schema: serverListSchema, signal })).servers,
+});
+
+/** The channels of all servers, to find one by name. */
+export const channelsQuery = queryOptions({
+  queryKey: ['channels'],
+  queryFn: async ({ signal }) =>
+    (await api({ method: 'GET', path: '/channels', schema: channelListSchema, signal })).channels,
+  // Read again each time somebody looks for one, while showing what is known.
+  staleTime: 0,
 });
 
 export const serverQuery = (id: string) =>

@@ -255,6 +255,11 @@ const isText = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || target.matches('input, textarea, select'));
 
+/** The shortcut works while another program is in front. It does nothing outside of a call. */
+window.eclipse.onMutePressed(() => {
+  if (useVoice.getState().place) toggleMuted();
+});
+
 /** Push to talk. The app hears keys only while its window is in front. */
 export function watchTalkKey(): () => void {
   let held: string | null = null;

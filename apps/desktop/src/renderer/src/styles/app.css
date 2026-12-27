@@ -25,6 +25,9 @@
   --ease-orbit: cubic-bezier(0.32, 0.72, 0.24, 1);
 }
 
+/* Somebody chose to have more on the screen. */
+@custom-variant compact (&:where([data-density='compact'] *));
+
 @layer base {
   html {
     color-scheme: dark;

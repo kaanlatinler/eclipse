@@ -20,6 +20,7 @@ import {
   memberQuerySchema,
   type Server,
   type ServerSummary,
+  setPictureSchema,
   transferServerSchema,
   updateMemberSchema,
   updateServerSchema,
@@ -52,6 +53,15 @@ export class ServersController {
     @Body({ schema: createServerSchema }) body: Parsed<typeof createServerSchema>,
   ): Promise<Server> {
     return this.servers.create(userId, body.name);
+  }
+
+  @Put(':serverId/icon')
+  setIcon(
+    @CurrentAuth() { userId }: Auth,
+    @Param('serverId', id) serverId: string,
+    @Body({ schema: setPictureSchema }) { fileId }: Parsed<typeof setPictureSchema>,
+  ): Promise<Server> {
+    return this.servers.setIcon(userId, serverId, fileId);
   }
 
   @Get(':serverId')

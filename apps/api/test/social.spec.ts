@@ -6,12 +6,14 @@ import {
   conversationSchema,
   type Friends,
   friendsSchema,
+  memberPageSchema,
   type Message,
   messagePageSchema,
   messageSchema,
   type NotificationSetting,
   type notificationPageSchema,
   type Settings,
+  settingsSchema,
   unreadSchema,
   type User,
   userSchema,
@@ -90,6 +92,18 @@ describe('social', () => {
     (await who.send('get', '/notifications').expect(200)).body as z.infer<
       typeof notificationPageSchema
     >;
+
+  it('remembers how somebody likes the app, and that they know it', async () => {
+    const kaan = await join();
+    const settings = async () =>
+      settingsSchema.parse((await kaan.send('get', '/users/me/settings').expect(200)).body);
+    expect(await settings()).toMatchObject({ density: 'COMFORTABLE', onboarded: false });
+    await set(kaan, { density: 'COMPACT' });
+    expect(await settings()).toMatchObject({ density: 'COMPACT', onboarded: false });
+    await set(kaan, { onboarded: true });
+    expect(await settings()).toMatchObject({ density: 'COMPACT', onboarded: true });
+    await kaan.send('patch', '/users/me/settings', { density: 'TINY' }).expect(400);
+  });
 
   describe('friends', () => {
     it('become friends by asking and accepting, by name or by ID', async () => {
@@ -273,6 +287,30 @@ describe('social', () => {
       await befriend(kaan, mira);
       expect(await look(mira, kaan)).toMatchObject({ bio: 'moon', relation: 'FRIEND' });
       await mira.send('get', `/users/${randomUUID()}`).expect(404);
+    });
+
+    it('and profile stay hidden in the list of a server as well', async () => {
+      const server = await createServer(app);
+      const mira = await server.addMember();
+      await mira.send('patch', '/users/me/profile', { bio: 'Hi', customStatus: 'Out' }).expect(200);
+      await listen(mira);
+      const seenBy = async (who: Person) => {
+        const answer = await who.send('get', `${server.path}/members`).expect(200);
+        const { items } = memberPageSchema.parse(answer.body);
+        const { presence, bio, customStatus } =
+          items.find(({ userId }) => userId === idOf(mira)) ?? {};
+        return [presence, bio, customStatus];
+      };
+      expect(await seenBy(server.owner)).toEqual(['ONLINE', 'Hi', 'Out']);
+      await set(mira, { presenceVisibleTo: 'FRIENDS', profileVisibleTo: 'FRIENDS' });
+      expect(await seenBy(server.owner)).toEqual(['OFFLINE', null, null]);
+      expect(await seenBy(mira)).toEqual(['ONLINE', 'Hi', 'Out']);
+      await befriend(mira, server.owner);
+      expect(await seenBy(server.owner)).toEqual(['ONLINE', 'Hi', 'Out']);
+      await set(mira, { chosenPresence: 'INVISIBLE' });
+      expect(await seenBy(server.owner)).toEqual(['OFFLINE', 'Hi', 'Out']);
+      await block(mira, server.owner);
+      expect(await seenBy(server.owner)).toEqual(['OFFLINE', null, null]);
     });
 
     it('is told to friends as it changes, over all devices and instances', async () => {

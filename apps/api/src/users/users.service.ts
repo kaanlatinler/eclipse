@@ -1,20 +1,34 @@
 import { randomBytes } from 'node:crypto';
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ErrorCode, type SelfUser, type updateProfileSchema } from '@eclipse/shared';
 import type { z } from 'zod';
+import { lockActiveUser } from '../auth/lock-user.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import { FilesService } from '../files/files.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { withoutUndefined } from '../database/without-undefined.js';
 
-const PROFILE = { displayName: true, bio: true, accentColor: true, customStatus: true } as const;
+const PROFILE = {
+  displayName: true,
+  bio: true,
+  accentColor: true,
+  customStatus: true,
+  avatarFileId: true,
+} as const;
+
+/** Otherwise something could be written on somebody who is being erased. */
+async function lock(userId: string, tx: Prisma.TransactionClient): Promise<void> {
+  if (!(await lockActiveUser(userId, tx))) throw new UnauthorizedException();
+}
 
 @Injectable()
 export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly conversations: ConversationsService,
+    private readonly files: FilesService,
   ) {}
 
   async getSelf(userId: string, db: Prisma.TransactionClient = this.prisma): Promise<SelfUser> {
@@ -30,11 +44,13 @@ export class UsersService {
       },
     });
     if (!user.email || !user.profile) throw new Error(`User ${userId} is incomplete`);
+    const { avatarFileId: avatar, ...profile } = user.profile;
     return {
       id: user.id,
       username: user.username,
       email: user.email,
-      ...user.profile,
+      ...profile,
+      avatar,
       platformRole: user.platformRole,
       createdAt: user.createdAt.toISOString(),
     };
@@ -44,7 +60,22 @@ export class UsersService {
     userId: string,
     changes: z.output<typeof updateProfileSchema>,
   ): Promise<SelfUser> {
-    await this.prisma.userProfile.update({ where: { userId }, data: withoutUndefined(changes) });
+    return this.prisma.$transaction(async (tx) => {
+      await lock(userId, tx);
+      await tx.userProfile.update({ where: { userId }, data: withoutUndefined(changes) });
+      return this.getSelf(userId, tx);
+    });
+  }
+
+  async setAvatar(userId: string, fileId: string | null): Promise<SelfUser> {
+    const before = await this.prisma.$transaction(async (tx) => {
+      await lock(userId, tx);
+      if (fileId) await this.files.claimPicture(userId, fileId, 'AVATAR', tx);
+      const { avatarFileId } = await tx.userProfile.findUniqueOrThrow({ where: { userId } });
+      await tx.userProfile.update({ where: { userId }, data: { avatarFileId: fileId } });
+      return avatarFileId;
+    });
+    if (before) await this.files.discardLeftovers([before]);
     return this.getSelf(userId);
   }
 

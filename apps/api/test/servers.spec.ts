@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
+  channelListSchema,
   channelPermissions,
   foldOverrides,
   type Override,
@@ -72,6 +73,7 @@ describe('servers', () => {
     const calls: [Parameters<Person['send']>[0], string, object?][] = [
       ['get', path],
       ['patch', path, { name: 'x' }],
+      ['put', `${path}/icon`, { fileId: null }],
       ['post', `${path}/delete`, { currentPassword: PASSWORD }],
       ['post', `${path}/transfer`, { userId: idOf(outsider), currentPassword: PASSWORD }],
       ['post', `${path}/leave`],
@@ -117,6 +119,7 @@ describe('servers', () => {
     const [channel] = channels;
     const calls: [Parameters<Person['send']>[0], string, object?][] = [
       ['patch', path, { name: 'x' }],
+      ['put', `${path}/icon`, { fileId: null }],
       ['post', `${path}/delete`, { currentPassword: PASSWORD }],
       ['post', `${path}/transfer`, { userId: idOf(member), currentPassword: PASSWORD }],
       ['patch', `${path}/members/${idOf(other)}`, { nickname: 'x' }],
@@ -297,6 +300,36 @@ describe('servers', () => {
       expect(JSON.stringify((await outsider.send('get', path)).body)).not.toContain(secret.id);
     });
 
+    it('are listed over all servers, without what is hidden', async () => {
+      const [here, there] = [await setup(), await setup()];
+      const member = await here.addMember();
+      await there.addMember(member);
+      const secret = await here.addChannel({ name: 'secret' });
+      await here.addChannel({ name: 'Folder', type: 'CATEGORY' });
+      await here
+        .setOverrides(secret, [
+          { roleId: here.memberRole.id, permission: 'VIEW_CHANNEL', effect: 'DENY' },
+        ])
+        .expect(200);
+      const names = async (who: Person) => {
+        const answer = await who.send('get', '/channels').expect(200);
+        return channelListSchema
+          .parse(answer.body)
+          .channels.map(
+            ({ serverId, name }) => `${serverId === here.id ? 'here' : 'there'} ${name}`,
+          )
+          .sort();
+      };
+      expect(await names(member)).toEqual([
+        'here Lounge',
+        'here general',
+        'there Lounge',
+        'there general',
+      ]);
+      expect(await names(here.owner)).toEqual(['here Lounge', 'here general', 'here secret']);
+      expect(await names(await join())).toEqual([]);
+    });
+
     it('stay private when their category is deleted or they are moved out', async () => {
       const { owner, path, view, addMember, addChannel, setOverrides, memberRole } = await setup();
       const member = await addMember();
@@ -434,6 +467,7 @@ describe('servers', () => {
       expect(preview.body).toEqual({
         serverName: 'Umbra',
         description: null,
+        icon: null,
         memberCount: 1,
         serverId: null,
       });

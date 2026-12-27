@@ -75,7 +75,12 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Always a download, never a page: a browser that opens the URL runs nothing. */
-  signDownload(Key: string, type: string, name: string): Promise<string> {
+  signDownload(
+    Key: string,
+    type: string,
+    name: string,
+    seconds = DOWNLOAD_URL_SECONDS,
+  ): Promise<string> {
     const plain = name.replaceAll(/[^\x20-\x7e]|["\\%]/g, '_');
     const exact = encodeURIComponent(name).replaceAll(
       /['()*]/g,
@@ -89,7 +94,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
         ResponseContentType: type,
         ResponseContentDisposition: `attachment; filename="${plain}"; filename*=UTF-8''${exact}`,
       }),
-      { expiresIn: DOWNLOAD_URL_SECONDS },
+      { expiresIn: seconds },
     );
   }
 

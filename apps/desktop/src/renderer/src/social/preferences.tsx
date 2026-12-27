@@ -27,21 +27,31 @@ const PRIVACY = {
   profileVisibleTo: 'Who sees your status and what you wrote about yourself',
 } as const;
 
+const DENSITIES: Record<Settings['density'], string> = {
+  COMFORTABLE: 'Comfortable',
+  COMPACT: 'Compact, with more on the screen',
+};
+
 /** Each choice is saved the moment it is made. */
-export function Preferences() {
-  const settings = useQuery(settingsQuery);
-  const save = useMutation({
+export function useSaveSettings() {
+  return useMutation({
     mutationFn: (body: Partial<Settings>) =>
       api({ method: 'PATCH', path: '/users/me/settings', body, schema: settingsSchema }),
-    // Shown at once, and taken back if the server says no.
+    // Shown at once, and taken back if the server says no. The first steps end only when saved:
+    // otherwise they would begin again, without saying why.
     onMutate: (body) => {
       queryClient.setQueryData(
         settingsQuery.queryKey,
-        (current) => current && { ...current, ...body },
+        (current) => current && { ...current, ...body, onboarded: current.onboarded },
       );
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: settingsQuery.queryKey }),
   });
+}
+
+export function Preferences() {
+  const settings = useQuery(settingsQuery);
+  const save = useSaveSettings();
   return (
     <>
       {save.error && (
@@ -63,24 +73,24 @@ export function Preferences() {
           )}
         </Loadable>
       </Section>
+      <Section title="Appearance">
+        <Loadable query={settings} what="your settings">
+          {({ density }) => (
+            <Choice
+              label="Space between things"
+              options={DENSITIES}
+              value={density}
+              onChange={(value) => {
+                save.mutate({ density: value });
+              }}
+            />
+          )}
+        </Loadable>
+      </Section>
       <VoiceSettings />
       <Section title="Privacy">
         <Loadable query={settings} what="your settings">
-          {(current) => (
-            <div className="space-y-4">
-              {(Object.keys(PRIVACY) as (keyof typeof PRIVACY)[]).map((name) => (
-                <Choice
-                  key={name}
-                  label={PRIVACY[name]}
-                  options={AUDIENCES}
-                  value={current[name]}
-                  onChange={(value) => {
-                    save.mutate({ [name]: value });
-                  }}
-                />
-              ))}
-            </div>
-          )}
+          {(current) => <PrivacyChoices settings={current} onChange={save.mutate} />}
         </Loadable>
       </Section>
       <Section title="Notifications">
@@ -115,6 +125,30 @@ export function Preferences() {
         </Loadable>
       </Section>
     </>
+  );
+}
+
+export function PrivacyChoices({
+  settings,
+  onChange,
+}: {
+  settings: Settings;
+  onChange: (change: Partial<Settings>) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      {(Object.keys(PRIVACY) as (keyof typeof PRIVACY)[]).map((name) => (
+        <Choice
+          key={name}
+          label={PRIVACY[name]}
+          options={AUDIENCES}
+          value={settings[name]}
+          onChange={(value) => {
+            onChange({ [name]: value });
+          }}
+        />
+      ))}
+    </div>
   );
 }
 

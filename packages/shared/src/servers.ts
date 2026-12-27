@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { idSchema } from './ids.js';
 import { nameSchema } from './people.js';
 import { channelPermissionSchema, permissionSchema } from './permissions.js';
+import { presenceSchema } from './social.js';
 
 /** Empty text means none. Tabs and line breaks are fine, other control characters are not. */
 const textSchema = (max: number) =>
@@ -38,7 +39,11 @@ export const transferServerSchema = z.object({
   currentPassword: z.string().min(1, 'Enter your password').max(128),
 });
 
-export const serverSummarySchema = z.object({ id: idSchema, name: z.string() });
+export const serverSummarySchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  icon: idSchema.nullable(),
+});
 export type ServerSummary = z.infer<typeof serverSummarySchema>;
 export const serverListSchema = z.object({ servers: z.array(serverSummarySchema) });
 
@@ -84,6 +89,13 @@ export const channelSchema = z.object({
   permissions: z.array(channelPermissionSchema),
 });
 export type Channel = z.infer<typeof channelSchema>;
+/** Of all servers of a person, to find one by name. */
+export const channelListSchema = z.object({
+  channels: z.array(
+    channelSchema.pick({ id: true, name: true, type: true }).extend({ serverId: idSchema }),
+  ),
+});
+export type ListedChannel = z.infer<typeof channelListSchema>['channels'][number];
 const userLimitSchema = z.number().int().min(1).max(99).nullable();
 export const createChannelSchema = z
   .object({
@@ -143,6 +155,7 @@ export const serverSchema = z.object({
   id: idSchema,
   name: z.string(),
   description: z.string().nullable(),
+  icon: idSchema.nullable(),
   ownerId: idSchema,
   /** What the caller may do in the server as a whole. */
   permissions: z.array(permissionSchema),
@@ -161,8 +174,11 @@ export const memberSchema = z.object({
   username: z.string(),
   displayName: z.string(),
   nickname: z.string().nullable(),
+  /** This, the presence and the status are empty for whoever may not see them. */
   bio: z.string().nullable(),
   accentColor: z.string().nullable(),
+  avatar: idSchema.nullable(),
+  presence: presenceSchema,
   customStatus: z.string().nullable(),
   /** Without the role that every member has. */
   roleIds: z.array(idSchema),
@@ -225,6 +241,7 @@ export const invitationPreviewSchema = z.object({
   serverName: z.string(),
   description: z.string().nullable(),
   memberCount: z.number(),
+  icon: idSchema.nullable(),
   /** Set when the caller is already a member. */
   serverId: idSchema.nullable(),
 });

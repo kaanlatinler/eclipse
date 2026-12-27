@@ -33,6 +33,7 @@ export const selfUserSchema = z.object({
   displayName: z.string(),
   bio: z.string().nullable(),
   accentColor: z.string().nullable(),
+  avatar: idSchema.nullable(),
   customStatus: z.string().nullable(),
   platformRole: z.enum(['USER', 'ADMIN']),
   createdAt: z.iso.datetime(),
