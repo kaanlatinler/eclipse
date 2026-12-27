@@ -1,0 +1,16 @@
+# Only what the images are built from. Everything else, above all secrets, stays out.
+*
+!.npmrc
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/api
+!apps/desktop/package.json
+!packages
+**/node_modules
+**/dist
+**/generated
+**/*.tsbuildinfo
+**/.env*
+apps/api/test
+apps/api/perf
