@@ -1,20 +1,18 @@
 import { Injectable } from '@nestjs/common';
-import type { Message } from '@eclipse/shared';
+import type { Message, Person } from '@eclipse/shared';
 import { PrismaService } from '../database/prisma.service.js';
 import { presentFile } from '../files/files.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { placeOf } from '../places/places.service.js';
-import { PERSON, presentPerson, type StoredPerson } from '../users/present-person.js';
+import { PERSON, presentPerson } from '../users/present-person.js';
 
 const QUOTE_LENGTH = 200;
 
 type Db = Prisma.TransactionClient;
 
-const person = { select: PERSON };
 const parts = {
-  author: person,
-  replyTo: { select: { id: true, content: true, deletedAt: true, author: person } },
-  mentions: { select: { user: person } },
+  replyTo: { select: { id: true, content: true, deletedAt: true, authorId: true } },
+  mentions: { select: { userId: true } },
   attachments: { select: { file: true }, orderBy: { position: 'asc' } },
   linkPreviews: { select: { preview: true }, orderBy: { previewId: 'asc' } },
   pin: { select: { messageId: true } },
@@ -45,32 +43,36 @@ export class MessageReader {
       orderBy: { id: options.order ?? 'asc' },
       ...(options.take !== undefined && { take: options.take }),
     });
-    const [reactions, nicknames] = await Promise.all([
+    const [reactions, people] = await Promise.all([
       this.reactionsTo(
         rows.map(({ id }) => id),
         options.viewerId,
         db,
       ),
-      this.nicknames(rows, options.serverId, db),
+      this.people(rows, options.serverId, db),
     ]);
-    const named = (user: StoredPerson) => presentPerson(user, nicknames.get(user.id));
+    const named = (id: string) => {
+      const person = people.get(id);
+      if (!person) throw new Error(`Person ${id} is missing`);
+      return person;
+    };
     return rows.map((row) => ({
       id: row.id,
       serverId: options.serverId,
       placeId: placeOf(row),
       clientNonce: row.clientNonce,
-      author: named(row.author),
+      author: named(row.authorId),
       content: row.content,
       createdAt: row.createdAt.toISOString(),
       editedAt: row.editedAt?.toISOString() ?? null,
       pinned: row.pin !== null,
       replyTo: row.replyTo && {
         id: row.replyTo.id,
-        author: row.replyTo.deletedAt ? null : named(row.replyTo.author),
+        author: row.replyTo.deletedAt ? null : named(row.replyTo.authorId),
         content: quote(row.replyTo.content),
       },
       mentionsEveryone: row.mentionsEveryone,
-      mentions: row.mentions.map(({ user }) => named(user)),
+      mentions: row.mentions.map(({ userId }) => named(userId)),
       attachments: row.attachments.map(({ file }) => presentFile(file)),
       linkPreviews: row.linkPreviews.map(({ preview: { url, title, description, siteName } }) => ({
         url,
@@ -112,25 +114,32 @@ export class MessageReader {
     return all;
   }
 
-  private async nicknames(
-    rows: Row[],
-    serverId: string | null,
-    db: Db,
-  ): Promise<Map<string, string>> {
-    if (!serverId) return new Map();
-    const people = new Set(
-      rows.flatMap(({ author, replyTo, mentions }) => [
-        author.id,
-        ...(replyTo ? [replyTo.author.id] : []),
-        ...mentions.map(({ user }) => user.id),
+  /** Everybody who appears in these messages, once. */
+  private async people(rows: Row[], serverId: string | null, db: Db): Promise<Map<string, Person>> {
+    const ids = new Set(
+      rows.flatMap(({ authorId, replyTo, mentions }) => [
+        authorId,
+        ...(replyTo ? [replyTo.authorId] : []),
+        ...mentions.map(({ userId }) => userId),
       ]),
     );
-    const named = await db.serverMember.findMany({
-      where: { serverId, userId: { in: [...people] }, nickname: { not: null } },
-      select: { userId: true, nickname: true },
-    });
+    if (ids.size === 0) return new Map();
+    const id = { in: [...ids] };
+    const [people, named] = await Promise.all([
+      db.user.findMany({ where: { id }, select: PERSON }),
+      serverId
+        ? db.serverMember.findMany({
+            where: { serverId, userId: id, nickname: { not: null } },
+            select: { userId: true, nickname: true },
+          })
+        : [],
+    ]);
+    const nicknames = new Map(named.map(({ userId, nickname }) => [userId, nickname]));
     return new Map(
-      named.flatMap(({ userId, nickname }) => (nickname ? [[userId, nickname] as const] : [])),
+      people.map((person) => [
+        person.id,
+        presentPerson(person, nicknames.get(person.id) ?? undefined),
+      ]),
     );
   }
 }

@@ -266,9 +266,12 @@ export class FriendsService {
     const friendsAndPartners = [...(await this.policy.contactsOf(userId))];
     const found = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT u."id" FROM "users" AS u
-      JOIN "user_profiles" AS p ON p."userId" = u."id"
       WHERE u."status" = 'ACTIVE' AND u."id" <> ${userId}::uuid
-        AND (lower(u."username") LIKE ${start} OR lower(p."displayName") LIKE ${start})
+        -- Apart, so that each can use its index.
+        AND u."id" IN (
+          SELECT "id" FROM "users" WHERE lower("username") LIKE ${start}
+          UNION SELECT "userId" FROM "user_profiles" WHERE lower("displayName") LIKE ${start}
+        )
         AND (
           u."id" = ANY(${friendsAndPartners}::uuid[])
           OR EXISTS (

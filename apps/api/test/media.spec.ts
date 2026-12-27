@@ -134,7 +134,7 @@ describe('voice channels', () => {
     await speak(one);
     await eventually(() => hears(two, ada), 'Ben does not hear Ada');
     await eventually(async () => (await inside(watcher, id)).length === 2, 'not both are listed');
-    expect(news.all('voice:changed').at(-1)?.channelId).toBe(channel.id);
+    expect((await news.next('voice:changed')).channelId).toBe(channel.id);
 
     await show(two, TrackSource.SOURCE_SCREENSHARE);
     await ben.send('put', '/voice/state', { muted: true, deafened: true }).expect(204);

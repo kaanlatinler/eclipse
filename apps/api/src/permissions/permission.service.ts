@@ -8,7 +8,12 @@ import {
   type Subject,
 } from '@eclipse/shared';
 import { PrismaService } from '../database/prisma.service.js';
-import type { Channel, ChannelPermission, Prisma } from '../generated/prisma/client.js';
+import {
+  type Channel,
+  type ChannelPermission,
+  Prisma,
+  type RoleKind,
+} from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { Turns } from '../realtime/turns.js';
@@ -34,8 +39,8 @@ export interface ChannelAccess {
   permissions: Set<Permission>;
 }
 
-/** Deleting a server or channel deletes every message in it, which may take a while. */
-const BIG_CHANGE = { timeout: 120_000 };
+/** A change to a role or category can touch every member and channel. */
+const BIG_CHANGE = { timeout: 30_000 };
 type Db = Prisma.TransactionClient;
 type StoredChannel = Channel & { permissions: ChannelPermission[] };
 export interface VisibleChannel {
@@ -43,13 +48,14 @@ export interface VisibleChannel {
   permissions: Set<Permission>;
 }
 
-const withRoles = {
-  server: {
-    select: { ownerId: true, roles: { where: { kind: 'MEMBER' }, include: { permissions: true } } },
-  },
-  roles: { include: { role: { include: { permissions: true } } } },
-} satisfies Prisma.ServerMemberInclude;
-type StoredMember = Prisma.ServerMemberGetPayload<{ include: typeof withRoles }>;
+interface StoredMember {
+  serverId: string;
+  userId: string;
+  joinedAt: Date;
+  ownerId: string;
+  /** The role of every member, and those this one was given. */
+  roles: { id: string; kind: RoleKind; position: number; permissions: Permission[] }[];
+}
 
 /**
  * The only place that answers "may this person do this here". Somebody who is not a member, or
@@ -69,12 +75,9 @@ export class PermissionService {
   ) {}
 
   async forServer(userId: string, serverId: string, db: Db = this.prisma): Promise<Access> {
-    const member = await db.serverMember.findUnique({
-      where: { serverId_userId: { serverId, userId } },
-      include: withRoles,
-    });
-    if (!member) throw new NotFoundException();
-    return accessOf(member);
+    const [access] = await this.accessOf([userId], serverId, db);
+    if (!access) throw new NotFoundException();
+    return access;
   }
 
   /** Every server of one person, with the channels they can see in it. */
@@ -82,8 +85,7 @@ export class PermissionService {
     userId: string,
     db: Db = this.prisma,
   ): Promise<{ access: Access; channels: VisibleChannel[] }[]> {
-    const members = await db.serverMember.findMany({ where: { userId }, include: withRoles });
-    const all = members.map(accessOf);
+    const all = await this.accessOf([userId], null, db);
     const channels = await this.loadChannels(
       all.map(({ serverId }) => serverId),
       all,
@@ -95,17 +97,27 @@ export class PermissionService {
     }));
   }
 
+  /** Those of these channels that somebody can see, in whatever server they are. */
+  async visibleAmong(userId: string, channelIds: string[]): Promise<string[]> {
+    if (channelIds.length === 0) return [];
+    const all = await this.accessOf([userId], null, this.prisma);
+    const serverIds = all.map(({ serverId }) => serverId);
+    const channels = await this.loadChannels(serverIds, all, this.prisma, around(channelIds));
+    const asked = new Set(channelIds);
+    return all.flatMap((access) =>
+      visible(evaluate(access, channels.get(access.serverId) ?? [])).flatMap(({ channel }) =>
+        asked.has(channel.id) ? [channel.id] : [],
+      ),
+    );
+  }
+
   /** The channels each of these people can see. Whoever is not a member is left out. */
   async visibleTo(
     serverId: string,
     userIds: readonly string[],
     db: Db = this.prisma,
   ): Promise<Map<string, string[]>> {
-    const members = await db.serverMember.findMany({
-      where: { serverId, userId: { in: [...userIds] } },
-      include: withRoles,
-    });
-    const all = members.map(accessOf);
+    const all = await this.accessOf(userIds, serverId, db);
     const channels = (await this.loadChannels([serverId], all, db)).get(serverId) ?? [];
     return new Map(
       all.map((access) => [
@@ -117,16 +129,14 @@ export class PermissionService {
 
   /** What these people may do in a channel. Whoever cannot see it is left out. */
   async inChannel(
-    { id, serverId }: { id: string; serverId: string },
+    channel: Pick<Channel, 'id' | 'serverId'>,
     userIds: readonly string[],
     db: Db = this.prisma,
   ): Promise<Map<string, Set<Permission>>> {
-    const members = await db.serverMember.findMany({
-      where: { serverId, userId: { in: [...userIds] } },
-      include: withRoles,
-    });
-    const all = members.map(accessOf);
-    const channels = (await this.loadChannels([serverId], all, db)).get(serverId) ?? [];
+    const { id, serverId } = channel;
+    const all = await this.accessOf(userIds, serverId, db);
+    const channels =
+      (await this.loadChannels([serverId], all, db, around([id]))).get(serverId) ?? [];
     return new Map(
       all.flatMap((access) => {
         const found = visible(evaluate(access, channels)).find(({ channel }) => channel.id === id);
@@ -162,14 +172,20 @@ export class PermissionService {
   /** Throws 404 unless the person can see the channel. */
   async forChannel(
     userId: string,
-    channelId: string,
+    asked: string | Pick<Channel, 'id' | 'serverId'>,
     db: Db = this.prisma,
   ): Promise<ChannelAccess> {
-    const channel = await db.channel.findUnique({ where: { id: channelId } });
+    const channel =
+      typeof asked === 'string'
+        ? await db.channel.findUnique({ where: { id: asked, deletedAt: null } })
+        : asked;
     if (!channel) throw new NotFoundException();
+    const channelId = channel.id;
     const access = await this.forServer(userId, channel.serverId, db);
-    const visible = await this.visibleChannels(access, db);
-    const found = visible.find((entry) => entry.channel.id === channelId);
+    const near = await this.loadChannels([access.serverId], [access], db, around([channelId]));
+    const found = visible(evaluate(access, near.get(access.serverId) ?? [])).find(
+      (entry) => entry.channel.id === channelId,
+    );
     if (!found) throw new NotFoundException();
     return { ...found, access };
   }
@@ -205,11 +221,42 @@ export class PermissionService {
     return evaluate(access, channels.get(access.serverId) ?? []);
   }
 
+  /**
+   * How these people stand in one server, or in all of theirs. In one query, because everything
+   * anybody does begins with it.
+   */
+  private async accessOf(
+    userIds: readonly string[],
+    serverId: string | null,
+    db: Db,
+  ): Promise<Access[]> {
+    const members = await db.$queryRaw<StoredMember[]>`
+      SELECT member."serverId", member."userId", member."joinedAt", server."ownerId", (
+        SELECT COALESCE(json_agg(json_build_object(
+          'id', role."id", 'kind', role."kind", 'position', role."position",
+          'permissions', ARRAY(
+            SELECT held."permission"::text FROM "role_permissions" AS held
+            WHERE held."roleId" = role."id"
+          )
+        )), '[]') FROM "roles" AS role
+        WHERE role."serverId" = member."serverId" AND (role."kind" = 'MEMBER' OR EXISTS (
+          SELECT 1 FROM "member_roles" AS given
+          WHERE given."serverId" = member."serverId" AND given."userId" = member."userId"
+            AND given."roleId" = role."id"
+        ))
+      ) AS "roles"
+      FROM "server_members" AS member JOIN "servers" AS server ON server."id" = member."serverId"
+      WHERE member."userId" = ANY(${userIds}::uuid[])
+        ${serverId ? Prisma.sql`AND member."serverId" = ${serverId}::uuid` : Prisma.empty}`;
+    return members.map(presentAccess);
+  }
+
   /** Channels by server, in display order, with the overrides that concern these people. */
   private async loadChannels(
     serverIds: string[],
     people: readonly Access[],
     db: Db,
+    only: Prisma.ChannelWhereInput = {},
   ): Promise<Map<string, StoredChannel[]>> {
     // No override applies to an administrator.
     const concerned = people.filter(({ permissions }) => !permissions.has('ADMINISTRATOR'));
@@ -220,7 +267,7 @@ export class PermissionService {
     );
     const userIds = new Set(concerned.map(({ userId }) => userId));
     const all = await db.channel.findMany({
-      where: { serverId: { in: serverIds } },
+      where: { ...only, serverId: { in: serverIds }, deletedAt: null },
       include: {
         permissions: {
           where: { OR: [{ roleId: { in: [...roleIds] } }, { userId: { in: [...userIds] } }] },
@@ -277,7 +324,9 @@ export class PermissionService {
     channelId: string,
     run: (tx: Db, access: ChannelAccess) => Promise<Result>,
   ): Promise<Result> {
-    const channel = await this.prisma.channel.findUnique({ where: { id: channelId } });
+    const channel = await this.prisma.channel.findUnique({
+      where: { id: channelId, deletedAt: null },
+    });
     if (!channel) throw new NotFoundException();
     return this.change(userId, channel.serverId, async (tx) =>
       run(tx, await this.forChannel(userId, channelId, tx)),
@@ -285,31 +334,20 @@ export class PermissionService {
   }
 }
 
-function accessOf(member: StoredMember): Access {
-  const { serverId, userId, joinedAt } = member;
-  const [memberRole] = member.server.roles;
+function presentAccess(member: StoredMember): Access {
+  const { serverId, userId, ownerId, joinedAt } = member;
+  const memberRole = member.roles.find(({ kind }) => kind === 'MEMBER');
   if (!memberRole) throw new Error(`Server ${serverId} has no member role`);
-  const grant = (role: typeof memberRole) => ({
-    id: role.id,
-    permissions: role.permissions.map(({ permission }) => permission),
-  });
-  const { ownerId } = member.server;
+  const roles = member.roles.filter((role) => role !== memberRole);
   const isOwner = ownerId === userId;
-  const subject = {
-    userId,
-    isOwner,
-    memberRole: grant(memberRole),
-    roles: member.roles.map(({ role }) => grant(role)),
-  };
+  const subject = { userId, isOwner, memberRole, roles };
   return {
     userId,
     serverId,
     ownerId,
     subject,
     permissions: serverPermissions(subject),
-    rank: isOwner
-      ? Number.MAX_SAFE_INTEGER
-      : Math.max(0, ...member.roles.map(({ role }) => role.position)),
+    rank: isOwner ? Number.MAX_SAFE_INTEGER : Math.max(0, ...roles.map(({ position }) => position)),
     joinedAt,
   };
 }
@@ -321,6 +359,12 @@ function evaluate({ subject }: Access, all: readonly StoredChannel[]): VisibleCh
     if (channel.parentId) layers.unshift(overridesOf.get(channel.parentId) ?? []);
     return { channel, permissions: channelPermissions(subject, layers) };
   });
+}
+
+/** All that decides about these: themselves, their categories, and what is in those that are one. */
+function around(ids: string[]): Prisma.ChannelWhereInput {
+  const id = { in: ids };
+  return { OR: [{ id }, { parentId: id }, { children: { some: { id } } }] };
 }
 
 function visible(evaluated: VisibleChannel[]): VisibleChannel[] {

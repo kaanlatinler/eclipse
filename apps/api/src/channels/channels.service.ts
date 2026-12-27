@@ -10,6 +10,7 @@ import {
   type updateChannelSchema,
 } from '@eclipse/shared';
 import type { z } from 'zod';
+import { PrismaService } from '../database/prisma.service.js';
 import { withoutUndefined } from '../database/without-undefined.js';
 import type { Channel as StoredChannel, Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
@@ -31,6 +32,7 @@ type Db = Prisma.TransactionClient;
 @Injectable()
 export class ChannelsService {
   constructor(
+    private readonly prisma: PrismaService,
     private readonly permissions: PermissionService,
     private readonly overrides: OverridesService,
     private readonly log: ModerationLogService,
@@ -73,7 +75,7 @@ export class ChannelsService {
       if (values.parentId) {
         requirePermission(findCategory(visible, values.parentId), 'MANAGE_CHANNELS');
       }
-      if ((await tx.channel.count({ where: { serverId } })) >= MAX_CHANNELS) {
+      if ((await tx.channel.count({ where: { serverId, deletedAt: null } })) >= MAX_CHANNELS) {
         throw new ApiError(
           HttpStatus.CONFLICT,
           ErrorCode.LIMIT_REACHED,
@@ -145,12 +147,31 @@ export class ChannelsService {
         where: { serverId, parentId: channelId },
         data: { parentId: null },
       });
-      await tx.channel.delete({ where: { id: channelId } });
+      await this.overrides.remove(channelId, tx);
+      await this.log.forgetChannel(channelId, tx);
+      await tx.channel.update({
+        where: { id: channelId },
+        data: { deletedAt: new Date(), parentId: null },
+      });
       await this.log.record(
         { serverId, actorId: userId, action: 'CHANNEL_DELETED', details: { name } },
         tx,
       );
     });
+  }
+
+  /** Those that are deleted but not erased yet, also because their server is. */
+  async removed(): Promise<string[]> {
+    const rows = await this.prisma.channel.findMany({
+      where: { OR: [{ deletedAt: { not: null } }, { server: { deletedAt: { not: null } } }] },
+      select: { id: true },
+    });
+    return rows.map(({ id }) => id);
+  }
+
+  /** With whatever still belongs to it. */
+  async erase(id: string): Promise<void> {
+    await this.prisma.channel.deleteMany({ where: { id } });
   }
 
   /** The whole order as the caller sees it. Channels hidden from them keep their place after it. */
@@ -187,7 +208,7 @@ export class ChannelsService {
         moved.push(entry.channel.name);
       }
       const hidden = await tx.channel.findMany({
-        where: { serverId, id: { notIn: channels.map(({ id }) => id) } },
+        where: { serverId, deletedAt: null, id: { notIn: channels.map(({ id }) => id) } },
         orderBy: [{ position: 'asc' }, { id: 'asc' }],
       });
       for (const [position, { id }] of [...channels, ...hidden].entries()) {

@@ -27,6 +27,7 @@ export class PresenceService implements OnModuleInit, OnModuleDestroy {
   private readonly local = new Map<string, { userId: string; idle: boolean }>();
   private readonly leaving = new Map<string, NodeJS.Timeout>();
   private timer?: NodeJS.Timeout;
+  private stopping = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -44,6 +45,7 @@ export class PresenceService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    this.stopping = true;
     clearInterval(this.timer);
     for (const timer of this.leaving.values()) clearTimeout(timer);
   }
@@ -69,15 +71,16 @@ export class PresenceService implements OnModuleInit, OnModuleDestroy {
     const { userId } = connection;
     this.local.delete(connectionId);
     clearTimeout(this.leaving.get(userId));
-    this.leaving.set(
-      userId,
-      setTimeout(() => {
-        this.leaving.delete(userId);
-        this.announce(userId).catch((error: unknown) => {
-          this.logFailure(error);
-        });
-      }, GRACE_MS).unref(),
-    );
+    if (!this.stopping)
+      this.leaving.set(
+        userId,
+        setTimeout(() => {
+          this.leaving.delete(userId);
+          this.announce(userId).catch((error: unknown) => {
+            this.logFailure(error);
+          });
+        }, GRACE_MS).unref(),
+      );
     const { client } = this.redis;
     await client.zrem(connections(userId), connectionId);
     await client.zrem(active(userId), connectionId);

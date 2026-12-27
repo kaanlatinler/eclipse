@@ -16,6 +16,7 @@ import {
 } from '@eclipse/shared';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { ReportsService } from '../src/moderation/reports.service.js';
+import { RemovalService } from '../src/removal/removal.service.js';
 import { createTestApp } from './create-test-app.js';
 import { Listener } from './listener.js';
 import { idOf, mailTo, PASSWORD, Person, subjects } from './person.js';
@@ -105,7 +106,8 @@ describe('moderation', () => {
       const [hears, nothing] = [await listen(moderator), await listen(author)];
       await reportMessage(member, message, { details: 'Third time today' }).expect(204);
       expect(await hears.next('reports:changed')).toEqual({ serverId: id });
-      expect(nothing.news).toEqual([]);
+      // A last word about how the server was set up may still arrive.
+      expect(nothing.news.filter((name) => name !== 'server:changed')).toEqual([]);
 
       const answer = await moderator.send('get', `${path}/reports`).expect(200);
       expect(JSON.stringify(answer.body)).not.toContain(idOf(member));
@@ -169,6 +171,7 @@ describe('moderation', () => {
       await reportMessage(member, message).expect(204);
       await reportMessage(member, message, { to: 'PLATFORM' }).expect(204);
       await owner.send('delete', `/channels/${channel.id}`).expect(204);
+      await app.get(RemovalService).run();
       await app.get(ReportsService).forgetOld();
       const left = await prisma.report.findMany({ where: { reporterId: idOf(member) } });
       expect(left).toMatchObject([{ audience: 'PLATFORM', snapshot: 'Buy my coins' }]);
@@ -662,7 +665,7 @@ describe('moderation', () => {
       );
       // What was reported is still there to be read.
       expect(await platformReports(admin, `userId=${message.author.id}`)).toMatchObject([
-        { snapshot: 'Buy my coins', server: null, messageId: null },
+        { snapshot: 'Buy my coins', server: null },
       ]);
     });
   });

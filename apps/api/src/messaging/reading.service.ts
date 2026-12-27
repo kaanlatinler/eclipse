@@ -100,32 +100,40 @@ export class ReadingService {
     const rows = await this.prisma.$queryRaw<
       { channelId: string; mentions: number; readUpTo: string }[]
     >`
-      SELECT place."channelId", mentioned."count" AS "mentions", seen."id" AS "readUpTo"
-      FROM unnest(
-        ${places.map(({ channelId }) => channelId)}::uuid[],
-        ${places.map(({ joined }) => joined)}::uuid[]
-      ) AS place("channelId", "joined")
-      LEFT JOIN "channel_read_states" AS state
-        ON state."channelId" = place."channelId" AND state."userId" = ${userId}::uuid
-      CROSS JOIN LATERAL (
-        SELECT GREATEST(place."joined", state."lastReadMessageId") AS "id"
-      ) AS seen
-      CROSS JOIN LATERAL (
-        SELECT count(*)::int AS "count" FROM (
-          SELECT m."id" FROM "message_mentions" AS mention
-          JOIN "messages" AS m ON m."id" = mention."messageId"
-          WHERE mention."userId" = ${userId}::uuid AND mention."messageId" > seen."id"
-            AND m."channelId" = place."channelId" AND m."authorId" <> ALL(${silent}::uuid[])
+      WITH place AS MATERIALIZED (
+        SELECT one."channelId", GREATEST(one."joined", state."lastReadMessageId") AS "seen"
+        FROM unnest(
+          ${places.map(({ channelId }) => channelId)}::uuid[],
+          ${places.map(({ joined }) => joined)}::uuid[]
+        ) AS one("channelId", "joined")
+        LEFT JOIN "channel_read_states" AS state
+          ON state."channelId" = one."channelId" AND state."userId" = ${userId}::uuid
+      ), mentioned AS (
+        SELECT "channelId", LEAST(count(*), ${MAX_COUNTED})::int AS "count" FROM (
+          -- Once for all channels. Somebody can be in thousands of them.
+          SELECT m."channelId", m."id" FROM (
+            SELECT "messageId" FROM "message_mentions" WHERE "userId" = ${userId}::uuid
+            ORDER BY "messageId" DESC LIMIT ${MAX_LOOKED_AT}
+          ) AS recent
+          JOIN "messages" AS m ON m."id" = recent."messageId"
+          JOIN place ON place."channelId" = m."channelId" AND m."id" > place."seen"
+          WHERE m."authorId" <> ALL(${silent}::uuid[])
           UNION
-          SELECT m."id" FROM "messages" AS m
-          WHERE m."channelId" = place."channelId" AND m."id" > seen."id"
-            AND m."mentionsEveryone" AND m."authorId" <> ALL(${silent}::uuid[])
-          LIMIT ${MAX_COUNTED}
+          SELECT place."channelId", called."id" FROM place CROSS JOIN LATERAL (
+            SELECT m."id" FROM "messages" AS m
+            WHERE m."channelId" = place."channelId" AND m."id" > place."seen"
+              AND m."mentionsEveryone" AND m."authorId" <> ALL(${silent}::uuid[])
+            LIMIT ${MAX_COUNTED}
+          ) AS called
         ) AS found
-      ) AS mentioned
+        GROUP BY "channelId"
+      )
+      SELECT place."channelId", COALESCE(mentioned."count", 0) AS "mentions",
+        place."seen" AS "readUpTo"
+      FROM place LEFT JOIN mentioned ON mentioned."channelId" = place."channelId"
       WHERE EXISTS (
         SELECT 1 FROM "messages" AS m
-        WHERE m."channelId" = place."channelId" AND m."id" > seen."id"
+        WHERE m."channelId" = place."channelId" AND m."id" > place."seen"
           AND m."deletedAt" IS NULL AND m."authorId" <> ALL(${silent}::uuid[])
       )`;
     const serverOf = new Map(places.map(({ channelId, serverId }) => [channelId, serverId]));

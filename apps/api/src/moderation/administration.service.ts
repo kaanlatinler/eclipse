@@ -63,7 +63,11 @@ export class AdministrationService {
         ...USER,
         profile: true,
         _count: {
-          select: { reportsAgainst: OPEN_REPORTS, ownedServers: true, memberships: true },
+          select: {
+            reportsAgainst: OPEN_REPORTS,
+            ownedServers: { where: { deletedAt: null } },
+            memberships: true,
+          },
         },
       },
     });
@@ -83,7 +87,11 @@ export class AdministrationService {
     { q, before }: z.output<typeof adminServerQuerySchema>,
   ): Promise<z.output<typeof adminServerPageSchema>> {
     const rows = await this.prisma.server.findMany({
-      where: { ...(before && { id: { lt: before } }), ...(q && { name: startsWith(q) }) },
+      where: {
+        deletedAt: null,
+        ...(before && { id: { lt: before } }),
+        ...(q && { name: startsWith(q) }),
+      },
       include: {
         owner: { select: PERSON },
         _count: { select: { members: true, reports: OPEN_REPORTS } },

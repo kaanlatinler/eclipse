@@ -413,7 +413,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
       };
     }
     const channel = await this.prisma.channel.findUnique({
-      where: { id },
+      where: { id, deletedAt: null },
       select: { id: true, serverId: true, type: true, userLimit: true },
     });
     if (channel?.type !== 'VOICE') return null;

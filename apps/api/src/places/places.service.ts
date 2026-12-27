@@ -39,8 +39,13 @@ export class PlacesService {
     id: string,
     db: Prisma.TransactionClient = this.prisma,
   ): Promise<Place> {
-    if (await db.channel.findUnique({ where: { id }, select: { id: true } })) {
-      const { channel, access, permissions } = await this.permissions.forChannel(userId, id, db);
+    const stored = await db.channel.findUnique({ where: { id, deletedAt: null } });
+    if (stored) {
+      const { channel, access, permissions } = await this.permissions.forChannel(
+        userId,
+        stored,
+        db,
+      );
       return {
         id,
         viewerId: userId,

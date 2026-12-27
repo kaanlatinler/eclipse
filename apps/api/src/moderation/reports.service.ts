@@ -54,7 +54,7 @@ const parts = {
 const adminParts = {
   ...parts,
   reporter: { select: PERSON },
-  targetServer: { select: { id: true, name: true } },
+  targetServer: { select: { id: true, name: true, deletedAt: true } },
   message: {
     select: {
       ...parts.message.select,
@@ -257,7 +257,10 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       ...present(row),
       type: row.targetType,
       reporter: presentPerson(row.reporter),
-      server: row.targetServer,
+      server:
+        row.targetServer && !row.targetServer.deletedAt
+          ? { id: row.targetServer.id, name: row.targetServer.name }
+          : null,
       attachments: row.message?.attachments.map(({ file }) => presentFile(file)) ?? [],
     }));
   }

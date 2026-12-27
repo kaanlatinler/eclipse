@@ -224,6 +224,8 @@ model Server {
   ownerId     String   @db.Uuid
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  /// Set when it is deleted. Nobody can see it from then on, and `RemovalService` erases it.
+  deletedAt    DateTime? @db.Timestamptz(3)
 
   // Restrict: ownership must be transferred before an owner's row can go.
   owner                User                  @relation("ServerOwner", fields: [ownerId], references: [id], onDelete: Restrict)
@@ -391,6 +393,8 @@ model Channel {
   userLimit   Int?
   createdAt   DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime    @updatedAt @db.Timestamptz(3)
+  /// Set when it is deleted. Nobody can see it from then on, and `RemovalService` erases it.
+  deletedAt  DateTime? @db.Timestamptz(3)
 
   server               Server                @relation(fields: [serverId], references: [id], onDelete: Cascade)
   // NoAction: deleting a category first moves its channels out, in one transaction.

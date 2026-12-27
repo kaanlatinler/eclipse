@@ -22,6 +22,7 @@ import type { Response } from 'supertest';
 import { AccessTokenService } from '../src/auth/access-token.service.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { FilesCleanupService } from '../src/files/files-cleanup.service.js';
+import { RemovalService } from '../src/removal/removal.service.js';
 import { StorageService } from '../src/files/storage.service.js';
 import { LinkPreviewsService } from '../src/messaging/link-previews.service.js';
 import { RealtimeGateway } from '../src/realtime/realtime.gateway.js';
@@ -772,6 +773,7 @@ describe('messaging', () => {
         where: { id: { in: [unsent.id, lost.id] } },
         data: { createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) },
       });
+      await app.get(RemovalService).run();
       await app.get(FilesCleanupService).run();
       const left = await prisma.storedFile.findMany({ where: { ownerId: idOf(kaan) } });
       expect(left.map(({ id }) => id)).toEqual([fresh.id]);

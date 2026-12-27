@@ -80,6 +80,8 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
   /** Servers whose members were just told. True if there is more to tell since. */
   private readonly announced = new Map<string, boolean>();
   private restart: NodeJS.Timeout | undefined;
+  /** Presence that is still being told of ended connections. */
+  private readonly departures = new Set<Promise<void>>();
 
   constructor(
     @Inject(ENV) private readonly env: Env,
@@ -152,10 +154,12 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
     this.publisher.connect(this);
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     this.io.local.disconnectSockets(true);
     this.io.engine.close();
     clearTimeout(this.restart);
+    // Otherwise people would seem to be there until their connections expire.
+    await Promise.all(this.departures);
     this.subscriber?.disconnect();
     this.sender?.disconnect();
   }
@@ -242,9 +246,13 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
       clearTimeout(socket.data.expiry);
       // Without its socket the transport would stay open for nothing.
       socket.conn.close();
-      this.presence.disconnected(socket.id).catch((error: unknown) => {
-        this.logFailure('Presence', error);
-      });
+      const departure = this.presence
+        .disconnected(socket.id)
+        .catch((error: unknown) => {
+          this.logFailure('Presence', error);
+        })
+        .finally(() => this.departures.delete(departure));
+      this.departures.add(departure);
     });
     socket.on('session:refresh', (data: unknown, answer: unknown) => {
       this.renew(socket, data).then(
