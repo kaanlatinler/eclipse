@@ -32,31 +32,7 @@ stream {
 }
 
 http {
-  include /etc/nginx/mime.types;
-  default_type application/octet-stream;
-  server_tokens off;
-  sendfile on;
-
-  # Without the query: the token for LiveKit is in it.
-  log_format line escape=json '{"time":"$time_iso8601","address":"$remote_addr",'
-    '"method":"$request_method","host":"$host","path":"$uri","status":$status,'
-    '"bytes":$bytes_sent,"seconds":$request_time}';
-  access_log /dev/stdout line;
-
-  map $http_upgrade $connection_upgrade {
-    default upgrade;
-    '' '';
-  }
-  limit_req_zone $binary_remote_addr zone=health:1m rate=1r/s;
-
-  proxy_http_version 1.1;
-  proxy_set_header Host $host;
-  # Replaces what the client says about itself. The API trusts this and nothing before it.
-  proxy_set_header X-Forwarded-For $remote_addr;
-  proxy_set_header X-Forwarded-Proto https;
-  proxy_set_header Upgrade $http_upgrade;
-  proxy_set_header Connection $connection_upgrade;
-  proxy_connect_timeout 5s;
+  include /etc/eclipse/http.conf;
 
   ssl_certificate /etc/letsencrypt/live/eclipse/fullchain.pem;
   ssl_certificate_key /etc/letsencrypt/live/eclipse/privkey.pem;
@@ -81,46 +57,14 @@ http {
     listen 127.0.0.1:8443 ssl proxy_protocol;
     http2 on;
     server_name ${API_DOMAIN};
-    client_max_body_size 1m;
-
-    # The API says itself that browsers have to come with https.
-    location / {
-      proxy_pass http://127.0.0.1:4000;
-    }
-    location /socket.io/ {
-      proxy_pass http://127.0.0.1:4000;
-      proxy_read_timeout 2m;
-      proxy_buffering off;
-    }
-    location ~* ^/health/ {
-      limit_req zone=health burst=10 nodelay;
-      proxy_pass http://127.0.0.1:4000;
-    }
-    # LiveKit calls this from the host itself.
-    location ~* ^/v1/media/webhook {
-      return 404;
-    }
-    # Installers, and the files that tell the app about a new version.
-    location /downloads/ {
-      alias /srv/downloads/;
-      add_header Strict-Transport-Security "max-age=31536000" always;
-      add_header X-Content-Type-Options nosniff always;
-      add_header Cache-Control no-cache always;
-    }
+    include /etc/eclipse/api.conf;
   }
 
   server {
     listen 127.0.0.1:8443 ssl proxy_protocol;
     http2 on;
     server_name ${LIVEKIT_DOMAIN};
-    add_header Strict-Transport-Security "max-age=31536000" always;
-    # Lesser errors repeat the whole request, and the token is in it.
-    error_log /dev/stderr crit;
-    location / {
-      proxy_pass http://127.0.0.1:7880;
-      proxy_read_timeout 1h;
-      proxy_buffering off;
-    }
+    include /etc/eclipse/livekit.conf;
   }
 
   # Port 80 proves to Let's Encrypt that the names are ours, and sends everybody else away.
@@ -132,15 +76,6 @@ http {
     }
     location / {
       return 301 https://$host$request_uri;
-    }
-  }
-
-  # For the health check of the container.
-  server {
-    listen 127.0.0.1:8080;
-    access_log off;
-    location / {
-      return 204;
     }
   }
 }

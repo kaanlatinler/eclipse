@@ -25,7 +25,7 @@ services:
       POSTGRES_INITDB_ARGS: --data-checksums
     command:
       - postgres
-      - -cshared_buffers=512MB
+      - -cshared_buffers=${POSTGRES_SHARED_BUFFERS:-512MB}
       - -ceffective_cache_size=1536MB
       - -cmax_connections=100
       - -crandom_page_cost=1.1
@@ -148,7 +148,7 @@ services:
       - certificates:/etc/letsencrypt:ro
     read_only: true
     depends_on: { redis: { condition: service_healthy } }
-    mem_limit: 2g
+    mem_limit: ${LIVEKIT_MEMORY:-2g}
     pids_limit: 500
     ulimits: { nofile: 65536 }
     # Restarting it ends every call. Waiting for them to end by themselves could take hours.
@@ -174,6 +174,7 @@ services:
       NGINX_ENTRYPOINT_QUIET_LOGS: '1'
     command: ['nginx', '-c', '/run/eclipse/nginx.conf', '-g', 'daemon off;']
     volumes:
+      - ../nginx:/etc/eclipse:ro
       - ../nginx/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
       - certificates:/etc/letsencrypt:ro
       - challenges:/srv/challenges:ro

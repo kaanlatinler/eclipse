@@ -94,3 +94,35 @@ step 'Finding what is wrong'
 production check
 production compose stop redis
 if production check; then false; fi
+
+step 'Next to an Nginx that was there before'
+production compose down
+sed -i 's/^PROXY=.*/PROXY=shared/' .env.production
+if production certificate; then false; fi
+mkdir -m 755 "$work/sites"
+site() { production host-nginx >"$work/sites/eclipse.conf" && chmod 644 "$work/sites/eclipse.conf"; }
+site
+if grep -q 443 "$work/sites/eclipse.conf"; then false; fi
+sudo mkdir -p /etc/letsencrypt/live/api.eclipse.test
+production compose run --rm --entrypoint cat certbot /etc/letsencrypt/live/eclipse/privkey.pem |
+  sudo tee /etc/letsencrypt/live/api.eclipse.test/privkey.pem >/dev/null
+sudo cp "$work/ca.pem" /etc/letsencrypt/live/api.eclipse.test/fullchain.pem
+sudo chmod 755 /etc/letsencrypt /etc/letsencrypt/live /etc/letsencrypt/live/api.eclipse.test
+site
+echo 'server { listen 80; server_name other.test; return 200 other; }' >"$work/sites/other.conf"
+chmod 644 "$work/sites/other.conf"
+chmod 755 "$work"
+# The version of Ubuntu 24.04, which is older than ours.
+docker run --detach --name host-nginx --network host -v "$work/sites:/etc/nginx/conf.d:ro" \
+  -v /etc/letsencrypt:/etc/letsencrypt:ro nginx:1.24-alpine
+production deploy
+get https://api.eclipse.test/health/ready -H 'X-Forwarded-For: 192.0.2.7'
+get https://livekit.eclipse.test/
+[[ $(get https://api.eclipse.test/downloads/latest.yml) == 2 ]]
+[[ $(get http://127.0.0.1/ -H 'Host: other.test') == other ]]
+[[ $(curl -s --cacert "$work/ca.pem" -X POST -o /dev/null -w '%{http_code}' \
+  https://api.eclipse.test/v1/media/webhook) == 404 ]]
+if production compose logs nginx | grep -F 192.0.2.7; then false; fi
+if (exec 3<>/dev/tcp/127.0.0.1/5349) 2>/dev/null; then false; fi
+production check
+docker rm --force host-nginx

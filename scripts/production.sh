@@ -13,6 +13,7 @@ Usage: scripts/production.sh <command>
   init                make .env.production with random secrets
   certificate         get the certificate, the first time or after changing a name
   renew               renew it if it is about to end
+  host-nginx          with PROXY=shared: print the settings for the Nginx that has the ports
   deploy              build, back up, migrate the database, start
   check               tell what is wrong, if anything is
   backup              write the database to BACKUP_DIR
@@ -31,6 +32,7 @@ fail() {
 
 compose() {
   local files=(-f infra/docker/compose.yml)
+  if shared; then files+=(-f infra/docker/compose.shared.yml); fi
   # What is different on this host only. Git ignores it.
   if [[ -e infra/docker/compose.local.yml ]]; then files+=(-f infra/docker/compose.local.yml); fi
   docker compose --env-file "$ENV_FILE" "${files[@]}" "$@"
@@ -42,6 +44,15 @@ setting() {
   value=$(sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1)
   value=${value#\"}
   echo "${value%\"}"
+}
+
+# Whether another Nginx has the ports 80 and 443 of this host, and the certificates.
+shared() {
+  case $(setting PROXY) in
+    shared) return 0 ;;
+    own | '') return 1 ;;
+    *) fail 'PROXY has to be own or shared.' ;;
+  esac
 }
 
 running() {
@@ -67,6 +78,7 @@ init() {
 }
 
 certificate() {
+  if shared; then fail 'With PROXY=shared the certificate belongs to the Nginx of this host.'; fi
   local how=(--standalone)
   if running nginx; then how=(--webroot -w /srv/challenges); fi
   compose run --rm certbot certonly --non-interactive --agree-tos \
@@ -83,11 +95,26 @@ use_certificate() {
 }
 
 renew() {
+  if shared; then fail 'With PROXY=shared the certificate belongs to the Nginx of this host.'; fi
   local before after
   before=$(certificate_id)
   compose run --rm certbot renew --quiet --webroot -w /srv/challenges
   after=$(certificate_id)
   if [[ $before != "$after" ]]; then use_certificate; fi
+}
+
+# Without the part for https as long as there is no certificate: Nginx would refuse all of it.
+host_nginx() {
+  local text name
+  shared || fail 'This is for PROXY=shared.'
+  text=$(cat infra/nginx/host-challenge.conf.template)
+  if [[ -e /etc/letsencrypt/live/$(setting API_DOMAIN)/fullchain.pem ]]; then
+    text+=$'\n'$(cat infra/nginx/host.conf.template)
+  fi
+  for name in API_DOMAIN LIVEKIT_DOMAIN; do
+    text=${text//"\${$name}"/$(setting "$name")}
+  done
+  echo "$text"
 }
 
 certificate_id() {
@@ -218,6 +245,7 @@ check() {
   done
   # What people get, for each name. TURN answers with its own.
   for name in API LIVEKIT TURN; do
+    if [[ $name == TURN ]] && shared; then continue; fi
     name=$(setting "${name}_DOMAIN")
     if ! openssl s_client -connect 127.0.0.1:443 -servername "$name" </dev/null 2>/dev/null |
       openssl x509 -noout -checkend $((14 * 86400)) >/dev/null 2>&1; then
@@ -240,9 +268,10 @@ command=${1:-}
 [[ $# -eq 0 ]] || shift
 case $command in
   init) init ;;
-  certificate | renew | deploy | check | backup | verify-backup | restore | publish | admin | compose)
+  certificate | renew | host-nginx | deploy | check | backup | verify-backup | restore | publish | admin | compose)
     [[ -f $ENV_FILE ]] || fail "There is no $ENV_FILE. Run: scripts/production.sh init"
     case $command in
+      host-nginx) host_nginx ;;
       verify-backup) verify_backup "$@" ;;
       admin) compose exec -T api node dist/admin-cli.js "$@" ;;
       *) "$command" "$@" ;;

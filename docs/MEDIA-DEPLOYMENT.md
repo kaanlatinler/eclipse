@@ -1,5 +1,7 @@
 # Deploying LiveKit and TURN
 
+With `PROXY=shared`, next to other sites, there is no TURN over TLS and no port 5349. The rest is the same.
+
 LiveKit carries all sound and video. [DEPLOYMENT.md](DEPLOYMENT.md) sets it up together with everything else. This is what lies behind it, and what to know when it runs on a host of its own.
 
 What was checked, on one Linux machine with LiveKit 1.14.1 and nginx 1.29: `infra/livekit/livekit.yaml` starts, and video flows through TURN over UDP and, with UDP blocked, through nginx and TURN over TLS on port 443. It has not run on a public server yet.

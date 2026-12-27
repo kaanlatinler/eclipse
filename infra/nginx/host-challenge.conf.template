@@ -1,0 +1,11 @@
+# Made by `scripts/production.sh host-nginx` for the Nginx that was on this host before Eclipse.
+server {
+  listen 80;
+  server_name ${API_DOMAIN} ${LIVEKIT_DOMAIN};
+  location /.well-known/acme-challenge/ {
+    root /var/www/eclipse;
+  }
+  location / {
+    return 301 https://$host$request_uri;
+  }
+}

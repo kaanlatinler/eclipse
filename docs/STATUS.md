@@ -38,7 +38,7 @@ Ready for a first server and a small circle of people who know what they are try
 | Windows, macOS, Linux | Works in CI | All tests run on the three systems. Real cameras, microphones and screens are untested |
 | Installers | Built, unsigned | Need the two certificates |
 | Updates | Tried on Linux | Windows and macOS need a signed build to try |
-| Production setup | Works on one machine | With TLS, a certificate from a test authority and its renewal, mail and storage over TLS. Not yet on a public server |
+| Production setup | Works on one machine | With TLS, a certificate from a test authority and its renewal, mail and storage over TLS. Next to another Nginx as well. Not yet on a public server |
 | Backup and recovery | Works | A backup restored into place, and checked without touching anything. CI repeats it |
 | Load | Measured for 20,000 accounts and 300 connections | More is an estimate |
 

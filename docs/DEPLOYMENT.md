@@ -49,7 +49,33 @@ scripts/production.sh check         # says nothing if all is well. The first bac
 
 Keep a copy of `.env.production` in a password manager. Without `AUTH_SECRET` everybody's open codes and access tokens end, and without `POSTGRES_PASSWORD` nobody gets into the database.
 
-Then make an account in the app, and make it an administrator: `scripts/production.sh admin grant <username>`. Have at least two, because nobody sees reports about themselves.
+If other sites live on the host already, read the next part first.
+
+### Next to other sites
+
+If an Nginx on the host has the ports 80 and 443, it keeps them, and its certificates. Eclipse then listens on 127.0.0.1 only: 4000, 6379, 6789, 7880, 8080 and 8443 have to be free. In `.env.production`:
+
+- `PROXY=shared`
+- `TURN_DOMAIN` is the same as `LIVEKIT_DOMAIN`. A third name is not needed.
+- Less memory, if the host is small. For 4 GB that others use as well: `API_MEMORY=768m`, `POSTGRES_MEMORY=512m`, `POSTGRES_SHARED_BUFFERS=128MB`, `LIVEKIT_MEMORY=1g`. Enough for a small circle, not measured for more.
+
+Instead of `certificate`, as root:
+
+```sh
+mkdir -p /var/www/eclipse
+scripts/production.sh host-nginx > /etc/nginx/conf.d/eclipse.conf && nginx -t && nginx -s reload
+certbot certonly --webroot -w /var/www/eclipse -d <API_DOMAIN> -d <LIVEKIT_DOMAIN> --deploy-hook 'nginx -s reload'
+scripts/production.sh host-nginx > /etc/nginx/conf.d/eclipse.conf && nginx -t && nginx -s reload
+scripts/production.sh deploy
+```
+
+The second time it prints the part for https too. Certbot renews that certificate itself, so leave `renew` out of the jobs below.
+
+What is lost: TURN over TLS needs port 443 for itself. People whose network lets nothing out but web traffic can write, but not talk.
+
+### The rest
+
+Make an account in the app, and make it an administrator: `scripts/production.sh admin grant <username>`. Have at least two, because nobody sees reports about themselves.
 
 Some jobs have to run by themselves. As root, `crontab -e`:
 
