@@ -9,7 +9,12 @@ const MAILPIT = 'http://127.0.0.1:8025/api/v1';
 export const PASSWORD = 'correct horse battery';
 
 export const idOf = (person: Person) => person.tokens?.user.id ?? '';
-export const randomIp = () => `198.${randomInt(18, 20)}.${randomInt(256)}.${randomInt(1, 255)}`;
+const group = () => randomInt(0x1000, 0x10000).toString(16);
+/**
+ * A network of its own. Limits count per network, and the range of IPv4 addresses for tests is so
+ * small that two people in one run got the same now and then.
+ */
+export const randomIp = () => `2001:db8:${group()}:${group()}::1`;
 
 /** Someone with their own address, inbox and device. */
 export class Person {
