@@ -51,8 +51,12 @@ export class Auth {
   /** Always signs out here. The server is told if it can be reached. */
   signOut(): Promise<void> {
     return this.inOrder(async () => {
-      const token = await this.currentToken(false);
-      await this.forget();
+      let token: ApiResult<string | null>;
+      try {
+        token = await this.currentToken(false);
+      } finally {
+        await this.forget();
+      }
       if (!token.ok || !token.data) return;
       const { fetcher, apiUrl } = this.options;
       await callApi(fetcher, apiUrl, { method: 'POST', path: '/auth/logout', token: token.data });

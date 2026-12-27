@@ -49,6 +49,11 @@ export class EmailCodeService {
     return `${code.slice(0, 5)}-${code.slice(5)}`;
   }
 
+  /** After any change of credentials, codes that were sent before it must not work. */
+  async voidAll(userId: string, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.emailToken.deleteMany({ where: { userId } });
+  }
+
   /** Uses the code up. Of several simultaneous calls, one succeeds. */
   async consume(
     userId: string | undefined,

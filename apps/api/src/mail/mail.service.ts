@@ -12,6 +12,19 @@ export interface Mail {
 
 const RETRY_DELAYS_MS = [1_000, 10_000];
 
+/** One object, not a URL and options: nodemailer reads a second argument as message defaults. */
+export function createMailTransport(env: Pick<Env, 'SMTP_URL' | 'NODE_ENV'>): Transporter {
+  return createTransport({
+    url: env.SMTP_URL,
+    // Without this, whoever sits on the network can strip STARTTLS and read the login.
+    requireTLS: env.NODE_ENV === 'production',
+    connectionTimeout: 10_000,
+    socketTimeout: 20_000,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  });
+}
+
 @Injectable()
 export class MailService implements OnApplicationShutdown {
   private readonly logger = new Logger(MailService.name);
@@ -21,22 +34,26 @@ export class MailService implements OnApplicationShutdown {
 
   constructor(@Inject(ENV) env: Env) {
     this.from = env.MAIL_FROM;
-    this.transport = createTransport(env.SMTP_URL, {
-      requireTLS: env.NODE_ENV === 'production',
-      connectionTimeout: 10_000,
-      socketTimeout: 20_000,
-      disableFileAccess: true,
-      disableUrlAccess: true,
-    } as object);
+    this.transport = createMailTransport(env);
   }
 
   /**
-   * Sends in the background. Waiting for it would make a response slower exactly when an
-   * address is known, which tells the caller that it is.
+   * Prepares and sends in the background. Waiting for either would make a response slower
+   * exactly when an address is known, which tells the caller that it is. `prepare` returns
+   * null when there is nobody to write to.
    */
-  send(mail: Mail): void {
-    const job = this.deliver(mail).finally(() => this.sending.delete(job));
+  sendLater(prepare: () => Promise<Mail | null>): void {
+    const job = prepare()
+      .then((mail) => (mail ? this.deliver(mail) : undefined))
+      .catch((error: unknown) => {
+        this.logger.error(`Could not prepare a mail: ${describe(error)}`);
+      })
+      .finally(() => this.sending.delete(job));
     this.sending.add(job);
+  }
+
+  send(mail: Mail): void {
+    this.sendLater(() => Promise.resolve(mail));
   }
 
   async onApplicationShutdown(): Promise<void> {

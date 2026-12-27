@@ -1,5 +1,10 @@
 import type { AccountStatus, Prisma } from '../generated/prisma/client.js';
 
+/** Serializes everything that decides which account an address belongs to. */
+export async function lockEmail(email: string, tx: Prisma.TransactionClient): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${email}, 0))`;
+}
+
 /** Serializes everything that depends on, or changes, a person's credentials. */
 export async function lockUser(
   userId: string,

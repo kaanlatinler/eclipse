@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ErrorCode, type LoginResult, type loginSchema } from '@eclipse/shared';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
@@ -13,6 +13,8 @@ import { throttleFor } from './throttle-policies.js';
 
 @Injectable()
 export class LoginService {
+  private readonly logger = new Logger(LoginService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly throttle: ThrottleService,
@@ -30,20 +32,16 @@ export class LoginService {
     await this.throttle.attempt(pair, account, network);
 
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!(await this.hasher.verify(user?.passwordHash, password)) || !user) {
-      if (user) await this.audit.record({ event: 'login.failed', userId: user.id, ip });
+    const correct = await this.hasher.verify(user?.passwordHash, password);
+    // An unverified account looks like none. Anybody can make one for an address they do not
+    // own, and a different answer here would tell them whether it already had an account.
+    if (!correct || !user?.emailVerifiedAt) {
+      if (user) this.recordFailure(user.id, ip);
       throw invalidCredentials();
     }
     await this.throttle.clear(pair, account);
 
     // Only someone who knows the password learns the state of the account.
-    if (!user.emailVerifiedAt) {
-      throw new ApiError(
-        HttpStatus.FORBIDDEN,
-        ErrorCode.EMAIL_NOT_VERIFIED,
-        'Verify your email address first',
-      );
-    }
     if (user.status === 'SUSPENDED') {
       throw new ApiError(
         HttpStatus.FORBIDDEN,
@@ -82,12 +80,19 @@ export class LoginService {
     const tokens = await this.sessions.tokensFor({ userId: user.id, sessionId }, refreshToken);
     return { ...tokens, deviceId, user: self };
   }
+
+  /** Not awaited: only known addresses have an entry, and the wait would show. */
+  private recordFailure(userId: string, ip: string): void {
+    this.audit.record({ event: 'login.failed', userId, ip }).catch((error: unknown) => {
+      this.logger.error('A failed sign-in could not be recorded', error);
+    });
+  }
 }
 
 function invalidCredentials(): ApiError {
   return new ApiError(
     HttpStatus.UNAUTHORIZED,
     ErrorCode.INVALID_CREDENTIALS,
-    'The email or password is wrong',
+    'The email or password is wrong, or the email is not verified yet',
   );
 }

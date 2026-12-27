@@ -3,7 +3,6 @@ import {
   type Credentials,
   credentialsSchema,
   emailOnlySchema,
-  ErrorCode,
   registerSchema,
   resetPasswordSchema,
   verifyEmailSchema,
@@ -13,12 +12,12 @@ import { EclipseMark, type Phase } from '../components/eclipse-mark.js';
 import { Field } from '../components/field.js';
 import { Form } from '../components/form.js';
 import { ApiError, publicApi, setSelf, unwrap } from '../lib/api.js';
-import { useForm } from '../lib/use-form.js';
+import { type Errors, useForm } from '../lib/use-form.js';
 
 type Step =
   | { name: 'sign-in'; email?: string; notice?: string }
   | { name: 'register' }
-  | { name: 'verify'; credentials: Credentials }
+  | { name: 'verify'; credentials?: Credentials }
   | { name: 'forgot'; email?: string }
   | { name: 'reset'; email: string };
 
@@ -69,14 +68,7 @@ function Heading({ title, children }: { title: string; children?: ReactNode }) {
 }
 
 function SignIn({ step, go }: { step: Extract<Step, { name: 'sign-in' }>; go: Go }) {
-  const form = useForm(credentialsSchema, async (credentials) => {
-    try {
-      await signIn(credentials);
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.code !== ErrorCode.EMAIL_NOT_VERIFIED) throw error;
-      go({ name: 'verify', credentials });
-    }
-  });
+  const form = useForm(credentialsSchema, signIn);
   return (
     <>
       <Heading title="Sign in to Eclipse">{step.notice}</Heading>
@@ -94,22 +86,7 @@ function SignIn({ step, go }: { step: Extract<Step, { name: 'sign-in' }>; go: Go
           </Button>
         }
       >
-        <Field
-          label="Email"
-          name="email"
-          type="email"
-          autoComplete="username"
-          autoFocus
-          defaultValue={step.email}
-          error={form.errors['email']}
-        />
-        <Field
-          label="Password"
-          name="password"
-          type="password"
-          autoComplete="current-password"
-          error={form.errors['password']}
-        />
+        <CredentialFields email={step.email} errors={form.errors} />
       </Form>
       <p className="text-muted mt-8">
         New here?{' '}
@@ -120,6 +97,17 @@ function SignIn({ step, go }: { step: Extract<Step, { name: 'sign-in' }>; go: Go
           }}
         >
           Create an account
+        </Button>
+      </p>
+      <p className="text-muted mt-2">
+        Have a code?{' '}
+        <Button
+          variant="link"
+          onClick={() => {
+            go({ name: 'verify' });
+          }}
+        >
+          Verify your email
         </Button>
       </p>
     </>
@@ -163,27 +151,60 @@ function Register({ go }: { go: Go }) {
   );
 }
 
-function Verify({ credentials, go }: { credentials: Credentials; go: Go }) {
-  const { email } = credentials;
-  const form = useForm(verifyEmailSchema, async (values) => {
-    await post('/auth/email/verify', values);
-    try {
-      await signIn(credentials);
-    } catch (error) {
-      if (!(error instanceof ApiError)) throw error;
-      go({ name: 'sign-in', email, notice: 'Your email is verified. Sign in to continue.' });
-    }
-  });
+function Verify({ credentials, go }: { credentials: Credentials | undefined; go: Go }) {
+  const form = useForm(
+    verifyEmailSchema,
+    async (values) => {
+      await post('/auth/email/verify', values);
+      try {
+        await signIn(values);
+      } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        const notice = 'Your email is verified. Sign in to continue.';
+        go({ name: 'sign-in', email: values.email, notice });
+      }
+    },
+    credentials,
+  );
   return (
     <>
-      <Heading title="Check your email">
-        If <Strong>{email}</Strong> is new to Eclipse, a code is on its way there.
-      </Heading>
+      {credentials ? (
+        <Heading title="Check your email">
+          If <Strong>{credentials.email}</Strong> is new to Eclipse, a code is on its way there.
+        </Heading>
+      ) : (
+        <Heading title="Verify your email">
+          Use the email and password you registered with, and the newest code we sent.
+        </Heading>
+      )}
       <Form form={form} submit="Verify email" actions={<BackToSignIn go={go} />}>
-        <input type="hidden" name="email" value={email} />
-        <CodeField error={form.errors['code']} />
+        {!credentials && <CredentialFields errors={form.errors} />}
+        <CodeField autoFocus={credentials !== undefined} error={form.errors['code']} />
       </Form>
-      <Resend path="/auth/email/resend" email={email} />
+      {credentials && <Resend path="/auth/email/resend" email={credentials.email} />}
+    </>
+  );
+}
+
+function CredentialFields({ email, errors }: { email?: string | undefined; errors: Errors }) {
+  return (
+    <>
+      <Field
+        label="Email"
+        name="email"
+        type="email"
+        autoComplete="username"
+        autoFocus
+        defaultValue={email}
+        error={errors['email']}
+      />
+      <Field
+        label="Password"
+        name="password"
+        type="password"
+        autoComplete="current-password"
+        error={errors['password']}
+      />
     </>
   );
 }
@@ -214,21 +235,24 @@ function Forgot({ email, go }: { email: string | undefined; go: Go }) {
 }
 
 function Reset({ email, go }: { email: string; go: Go }) {
-  const form = useForm(resetPasswordSchema, async (values) => {
-    await post('/auth/password/reset', values);
-    go({
-      name: 'sign-in',
-      email,
-      notice: 'Your password is changed, and every device is signed out. Sign in again.',
-    });
-  });
+  const form = useForm(
+    resetPasswordSchema,
+    async (values) => {
+      await post('/auth/password/reset', values);
+      go({
+        name: 'sign-in',
+        email,
+        notice: 'Your password is changed, and every device is signed out. Sign in again.',
+      });
+    },
+    { email },
+  );
   return (
     <>
       <Heading title="Choose a new password">
         If <Strong>{email}</Strong> has an account, a code is on its way there.
       </Heading>
       <Form form={form} submit="Change password" actions={<BackToSignIn go={go} />}>
-        <input type="hidden" name="email" value={email} />
         <CodeField error={form.errors['code']} />
         <Field
           label="New password"
@@ -248,14 +272,20 @@ function Strong({ children }: { children: ReactNode }) {
   return <strong className="text-moonlight font-medium break-words">{children}</strong>;
 }
 
-export function CodeField({ error }: { error: string | undefined }) {
+export function CodeField({
+  error,
+  autoFocus = true,
+}: {
+  error?: string | undefined;
+  autoFocus?: boolean;
+}) {
   return (
     <Field
       label="Code"
       name="code"
       placeholder="XXXXX-XXXXX"
       autoComplete="one-time-code"
-      autoFocus
+      autoFocus={autoFocus}
       className="tracking-widest uppercase placeholder:text-line"
       error={error}
     />

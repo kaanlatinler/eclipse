@@ -2,7 +2,7 @@ import { type SubmitEvent, useState } from 'react';
 import type { z } from 'zod';
 import { ApiError } from './api.js';
 
-type Errors = Record<string, string | undefined>;
+export type Errors = Record<string, string | undefined>;
 
 export interface FormState {
   errors: Errors;
@@ -16,6 +16,8 @@ export interface FormState {
 export function useForm<Schema extends z.ZodType>(
   schema: Schema,
   submit: (values: z.output<Schema>) => Promise<unknown>,
+  /** Values the person already gave, for which there is no field. */
+  known: Partial<z.input<Schema>> = {},
 ): FormState {
   const [errors, setErrors] = useState<Errors>({});
   const [failure, setFailure] = useState<string | null>(null);
@@ -32,7 +34,7 @@ export function useForm<Schema extends z.ZodType>(
 
   const run = async (form: HTMLFormElement): Promise<void> => {
     setFailure(null);
-    const parsed = schema.safeParse(Object.fromEntries(new FormData(form)));
+    const parsed = schema.safeParse({ ...known, ...Object.fromEntries(new FormData(form)) });
     if (!parsed.success) {
       const next: Errors = {};
       for (const { path, message } of parsed.error.issues) next[path.join('.')] ??= message;

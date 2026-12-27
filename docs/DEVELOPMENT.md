@@ -49,7 +49,7 @@ On Linux the tests use the desktop keyring when there is one. Without one they c
 | --- | --- | --- |
 | `NODE_ENV` | API | `development`, `test` or `production`. Production enforces strong passwords and https origins |
 | `API_HOST`, `API_PORT` | API | Listen address |
-| `TRUSTED_PROXY_HOPS` | API | Number of reverse proxies in front. Must be exact, or client addresses are wrong |
+| `TRUSTED_PROXY_HOPS` | API | Number of reverse proxies in front. Must be exact, or client addresses are wrong. Required in production |
 | `ALLOWED_ORIGINS` | API | Exact origins that may call the API |
 | `DATABASE_URL`, `REDIS_URL` | API | Connection strings |
 | `AUTH_SECRET` | API | At least 43 random characters. Signs access tokens and protects emailed codes. Changing it ends every access token and code, not sessions |

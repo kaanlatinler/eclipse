@@ -167,13 +167,38 @@ export class SessionService {
     }));
   }
 
+  async logout({ userId, sessionId }: Auth, ip: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await this.revoke({ id: sessionId }, 'logout', tx);
+      await this.audit.record({ event: 'logout', userId, ip, metadata: { sessionId } }, tx);
+    });
+  }
+
+  /** Signs out one of the caller's own devices. False if there is no such session. */
+  revokeOne({ userId }: Auth, sessionId: string, ip: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const count = await this.revoke({ id: sessionId, userId }, 'revoked', tx);
+      if (count === 0) return false;
+      const metadata = { sessionId };
+      await this.audit.record({ event: 'session.revoked', userId, ip, metadata }, tx);
+      return true;
+    });
+  }
+
+  async revokeOthers({ userId, sessionId }: Auth, ip: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const count = await this.revoke({ userId, id: { not: sessionId } }, 'revoked', tx);
+      await this.audit.record({ event: 'sessions.revoked', userId, ip, metadata: { count } }, tx);
+    });
+  }
+
   /** Returns how many sessions ended. */
   async revoke(
     where: Prisma.SessionWhereInput,
     reason: RevokeReason,
-    db: Prisma.TransactionClient = this.prisma,
+    tx: Prisma.TransactionClient,
   ): Promise<number> {
-    const { count } = await db.session.updateMany({
+    const { count } = await tx.session.updateMany({
       where: { ...where, revokedAt: null },
       data: { revokedAt: new Date(), revokeReason: reason },
     });

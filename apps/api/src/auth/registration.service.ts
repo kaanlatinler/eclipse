@@ -1,21 +1,31 @@
 import { createHash } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { ErrorCode, type registerSchema } from '@eclipse/shared';
+import { ErrorCode, type registerSchema, type verifyEmailSchema } from '@eclipse/shared';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
-import { type Mail, MailService } from '../mail/mail.service.js';
+import { MailService } from '../mail/mail.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { EmailCodeService } from './email-code.service.js';
+import { lockEmail } from './lock-user.js';
 import { mails } from './mails.js';
 import { PasswordHasher } from './password-hasher.js';
 import { throttleFor } from './throttle-policies.js';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** An account that was never verified disappears after this long, and frees its username. */
-export const UNVERIFIED_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+export const UNVERIFIED_LIFETIME_MS = 7 * DAY_MS;
+
+/** One step, so that of two people who ask for a name at once, one gets it. */
+const CLAIM = `
+local holder = redis.call('GET', KEYS[1])
+if holder and holder ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+return 1
+`;
 
 @Injectable()
 export class RegistrationService {
@@ -39,11 +49,12 @@ export class RegistrationService {
   ): Promise<void> {
     await this.throttle.attempt(...throttleFor.register(ip), ...throttleFor.mail(email, ip));
     const passwordHash = await this.hasher.hash(password);
+    if (!(await this.claimUsername(username, email))) throw usernameTaken();
 
-    if (await this.isUsernameTaken(username, email)) throw usernameTaken();
-    let message: Mail;
-    try {
-      message = await this.prisma.$transaction(async (tx) => {
+    // The rest differs between new and known addresses, so nobody gets to time it.
+    this.mail.sendLater(() =>
+      this.prisma.$transaction(async (tx) => {
+        await lockEmail(email, tx);
         const existing = await tx.user.findUnique({ where: { email } });
         if (existing?.emailVerifiedAt) return mails.alreadyRegistered(email, existing.username);
         // Whoever reads this inbox decides, so a later registration replaces an unverified one.
@@ -59,58 +70,65 @@ export class RegistrationService {
         });
         await this.audit.record({ event: 'account.registered', userId: user.id, ip }, tx);
         return mails.verify(email, username, await this.codes.issue(user.id, 'VERIFY_EMAIL', tx));
-      });
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
-      // Lost a race for the username or the address. Either way, trying again gives the answer.
-      throw usernameTaken();
-    }
-    await this.holdUsername(username, email);
-    this.mail.send(message);
+      }),
+    );
   }
 
   async resend(email: string, ip: string): Promise<void> {
     await this.throttle.attempt(...throttleFor.mail(email, ip));
-    const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user || user.emailVerifiedAt) return;
-    const code = await this.prisma.$transaction((tx) =>
-      this.codes.issue(user.id, 'VERIFY_EMAIL', tx),
+    this.mail.sendLater(() =>
+      this.prisma.$transaction(async (tx) => {
+        await lockEmail(email, tx);
+        const user = await tx.user.findUnique({ where: { email } });
+        if (!user || user.emailVerifiedAt) return null;
+        const code = await this.codes.issue(user.id, 'VERIFY_EMAIL', tx);
+        return mails.verify(email, user.username, code);
+      }),
     );
-    this.mail.send(mails.verify(email, user.username, code));
   }
 
-  async verify(email: string, code: string, ip: string): Promise<void> {
+  /**
+   * Needs the password as well as the code. Otherwise the owner of an inbox could be tricked
+   * into confirming a registration that somebody else made with it, and its password.
+   */
+  async verify(
+    { email, password, code }: z.output<typeof verifyEmailSchema>,
+    ip: string,
+  ): Promise<void> {
     await this.throttle.attempt(...throttleFor.code(email, ip));
+    const pending = await this.prisma.user.findUnique({ where: { email } });
+    const correct = await this.hasher.verify(pending?.passwordHash, password);
     await this.prisma.$transaction(async (tx) => {
-      const user = await tx.user.findUnique({ where: { email }, select: { id: true } });
-      await this.codes.consume(user?.id, 'VERIFY_EMAIL', code, tx);
-      await tx.user.update({ where: { email }, data: { emailVerifiedAt: new Date() } });
-      if (user) await this.audit.record({ event: 'account.verified', userId: user.id, ip }, tx);
+      await lockEmail(email, tx);
+      const user = await tx.user.findUnique({ where: { email } });
+      const same = correct && user?.id === pending?.id && !user?.emailVerifiedAt;
+      const { userId } = await this.codes.consume(
+        same ? user?.id : undefined,
+        'VERIFY_EMAIL',
+        code,
+        tx,
+      );
+      await tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+      await this.audit.record({ event: 'account.verified', userId, ip }, tx);
     });
   }
 
   /**
    * A registration with a known address creates no account, so its username would stay free and
-   * a second attempt would reveal that. Holding every requested username, for as long as an
-   * unverified account would, makes both cases look alike.
+   * a second attempt would reveal that. Holding every requested username, for longer than an
+   * unverified account lives, makes both cases look alike.
    */
-  private async holdUsername(username: string, email: string): Promise<void> {
-    await this.redis.client.set(
+  private async claimUsername(username: string, email: string): Promise<boolean> {
+    const owner = await this.prisma.user.findUnique({ where: { username } });
+    if (owner && (owner.emailVerifiedAt || owner.email !== email)) return false;
+    const claimed = await this.redis.client.eval(
+      CLAIM,
+      1,
       `username-hold:${username}`,
       holder(email),
-      'PX',
-      UNVERIFIED_LIFETIME_MS,
-      'NX',
+      UNVERIFIED_LIFETIME_MS + DAY_MS,
     );
-  }
-
-  private async isUsernameTaken(username: string, email: string): Promise<boolean> {
-    const [owner, held] = await Promise.all([
-      this.prisma.user.findUnique({ where: { username } }),
-      this.redis.client.get(`username-hold:${username}`),
-    ]);
-    if (owner && (owner.emailVerifiedAt || owner.email !== email)) return true;
-    return held !== null && held !== holder(email);
+    return claimed === 1;
   }
 }
 

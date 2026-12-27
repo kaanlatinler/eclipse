@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { Auth } from '../src/main/auth.js';
@@ -94,6 +94,14 @@ test('signs out here even when the server cannot be told', async () => {
   await auth.signOut();
   expect(await auth.getAccessToken()).toEqual({ ok: true, data: null });
   expect(await reload()).toBeNull();
+});
+
+test('signs out here even when the saved session cannot be read', async () => {
+  const { auth, file } = await setup({ answers: [] });
+  await mkdir(file);
+  await expect(auth.signOut()).rejects.toThrow();
+  await rmdir(file).catch(() => undefined);
+  expect(await auth.getAccessToken()).toEqual({ ok: true, data: null });
 });
 
 test('never sends a token to another server, and ignores a damaged file', async () => {

@@ -27,19 +27,12 @@ describe('accounts', () => {
     it('needs a verified email before signing in', async () => {
       const kaan = person();
       await kaan.register().expect(202);
-      expect(codeOf(await kaan.login().expect(403))).toBe('EMAIL_NOT_VERIFIED');
-      // Without the password, the state of the account stays hidden.
-      const wrong = await kaan.login({ password: 'wrong password' }).expect(401);
-      expect(codeOf(wrong)).toBe('INVALID_CREDENTIALS');
-
       const code = await codeFrom(kaan.email, 'Verify');
+      expect(codeOf(await kaan.login().expect(401))).toBe('INVALID_CREDENTIALS');
       const typed = ` ${code.toLowerCase().replace('-', ' ')} `;
-      const verify = { email: kaan.email, code: typed };
-      await kaan.send('post', '/auth/email/verify', verify).expect(204);
+      await kaan.verify(typed).expect(204);
       // Single use.
-      expect(codeOf(await kaan.send('post', '/auth/email/verify', verify).expect(400))).toBe(
-        'INVALID_CODE',
-      );
+      expect(codeOf(await kaan.verify(typed).expect(400))).toBe('INVALID_CODE');
       const { user } = await kaan.signIn();
       expect(user).toMatchObject({ username: kaan.username, email: kaan.email });
       expect((await kaan.send('get', '/users/me').expect(200)).body).toEqual(user);
@@ -78,19 +71,66 @@ describe('accounts', () => {
 
     it('lets the owner of an inbox replace an unverified registration', async () => {
       const squatter = person();
-      await squatter.register({ password: 'squatters password' }).expect(202);
+      squatter.password = 'squatters password';
+      await squatter.register().expect(202);
       const oldCode = await codeFrom(squatter.email, 'Verify');
 
       const owner = person();
       owner.email = squatter.email;
       await owner.register().expect(202);
       const code = await codeFrom(owner.email, 'Verify', 2);
-      const verify = (value: string) =>
-        owner.send('post', '/auth/email/verify', { email: owner.email, code: value });
-      await verify(oldCode).expect(400);
-      await verify(code).expect(204);
-      await owner.login({ password: 'squatters password' }).expect(401);
+      await owner.verify(oldCode).expect(400);
+      await owner.verify(code).expect(204);
+      await squatter.login().expect(401);
       expect((await owner.signIn()).user.username).toBe(owner.username);
+    });
+
+    it('does not let somebody slip their registration under the owner’s code', async () => {
+      const owner = person();
+      await owner.register().expect(202);
+      await codeFrom(owner.email, 'Verify');
+      const intruder = person();
+      intruder.email = owner.email;
+      intruder.password = 'intruders password';
+      await intruder.register().expect(202);
+      const newest = await codeFrom(owner.email, 'Verify', 2);
+
+      // The owner reads the newest code and types it into the form that was open.
+      expect(codeOf(await owner.verify(newest).expect(400))).toBe('INVALID_CODE');
+      await intruder.login().expect(401);
+      const row = await prisma.user.findUniqueOrThrow({ where: { email: owner.email } });
+      expect(row.emailVerifiedAt).toBeNull();
+    });
+
+    it('answers registering and then signing in the same for known and new addresses', async () => {
+      const known = person();
+      known.email = (await person().join()).email;
+      known.password = 'chosen by a stranger';
+      const fresh = person();
+      const answers = [];
+      for (const stranger of [known, fresh]) {
+        await stranger.register().expect(202);
+        await mailTo(stranger.email, stranger === known ? 'You already have' : 'Verify');
+        const answer = await stranger.login();
+        answers.push({ status: answer.status, body: answer.body as unknown });
+      }
+      expect(answers[0]).toEqual(answers[1]);
+    });
+
+    it('answers parallel registrations of one address the same, known or not', async () => {
+      const { email } = await person().join();
+      for (const address of [email, person().email]) {
+        const answers = await Promise.all(
+          Array.from({ length: 3 }, () => person().register({ email: address })),
+        );
+        expect(answers.map((answer) => answer.status)).toEqual([202, 202, 202]);
+        const { username } = person();
+        const racing = await Promise.all([
+          person().register({ email: address, username }),
+          person().register({ username }),
+        ]);
+        expect(racing.map((answer) => answer.status).sort()).toEqual([202, 409]);
+      }
     });
 
     it('creates one account when the same username is requested at once', async () => {
@@ -118,6 +158,7 @@ describe('accounts', () => {
       await kaan
         .register({ platformRole: 'ADMIN', emailVerifiedAt: new Date().toISOString() })
         .expect(202);
+      await codeFrom(kaan.email, 'Verify');
       const row = await prisma.user.findUniqueOrThrow({ where: { email: kaan.email } });
       expect(row).toMatchObject({ platformRole: 'USER', emailVerifiedAt: null });
     });
@@ -330,6 +371,10 @@ describe('accounts', () => {
       const nobody = person();
       await nobody.send('post', '/auth/password/forgot', { email: nobody.email }).expect(202);
       await nobody.send('post', '/auth/email/resend', { email: nobody.email }).expect(202);
+      // A known address asked later has its mail by now, so an unknown one would too.
+      const known = await person().join();
+      await known.send('post', '/auth/password/forgot', { email: known.email }).expect(202);
+      await codeFrom(known.email, 'Reset');
       expect(await subjects(nobody.email)).toEqual([]);
     });
 
@@ -388,6 +433,20 @@ describe('accounts', () => {
       await kaan.login().expect(401);
       await kaan.login({ email: newEmail }).expect(200);
       expect(await mailTo(kaan.email, 'Your Eclipse email')).not.toContain(newEmail);
+    });
+
+    it('is cancelled by a password reset', async () => {
+      const kaan = await person().join();
+      const newEmail = person().email;
+      const ask = { currentPassword: PASSWORD, newEmail };
+      await kaan.send('post', '/auth/email/change', ask).expect(202);
+      const change = await codeFrom(newEmail, 'Confirm');
+      await kaan.send('post', '/auth/password/forgot', { email: kaan.email }).expect(202);
+      const code = await codeFrom(kaan.email, 'Reset');
+      const reset = { email: kaan.email, code, newPassword: NEW_PASSWORD };
+      await kaan.send('post', '/auth/password/reset', reset).expect(204);
+      await kaan.signIn({ password: NEW_PASSWORD });
+      await kaan.send('post', '/auth/email/change/confirm', { code: change }).expect(400);
     });
 
     it('does not reveal that the new address is taken', async () => {
@@ -507,8 +566,10 @@ describe('accounts', () => {
     it('limits mail to one inbox, whoever asks', async () => {
       const { email } = person();
       const ask = () => person().send('post', '/auth/password/forgot', { email });
-      for (let i = 0; i < 3; i++) await ask().expect(202);
-      await ask().expect(429);
+      for (let i = 0; i < 5; i++) await ask().expect(202);
+      const blocked = await ask().expect(429);
+      // Never long, or a stranger could keep the owner from resetting a password.
+      expect(Number(blocked.headers['retry-after'])).toBeLessThanOrEqual(600);
     });
 
     it('limits password checks by a signed-in intruder', async () => {
@@ -523,6 +584,7 @@ describe('accounts', () => {
   it('cleans up what expired and nothing else', async () => {
     const [verified, waiting] = [await person().join(), person()];
     await waiting.register().expect(202);
+    await codeFrom(waiting.email, 'Verify');
     const inDays = (days: number) => Date.now() + days * 24 * 60 * 60 * 1000;
     const exists = async (who: Person) =>
       (await prisma.user.count({ where: { email: who.email } })) === 1;

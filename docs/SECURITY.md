@@ -21,11 +21,11 @@ This describes the design. [STATUS.md](STATUS.md) says which parts are built and
 - **Refresh token**: 256 random bits, stored as a SHA-256 hash, rotated on every use, 30-day sliding and 90-day absolute lifetime.
 - **Reuse detection**: a refresh token used again revokes its whole session and writes an audit entry. There is one exception: for 30 seconds the previous token still works, because an answer can be lost on the way. The main process allows one refresh at a time.
 - **Storage on the device**: the refresh token exists only in the main process, encrypted with Electron `safeStorage` and bound to the API's address. If Linux has no keyring, it stays in memory, the app says so, and the user signs in again after a restart. It is never written in plain text.
-- **Emailed codes**: ten random characters (50 bits), typed into the app. Stored as an HMAC under a key derived from `AUTH_SECRET`, single use, and only the newest works. Verification lasts 24 hours, an email change one hour, a password reset 30 minutes. There are no links, so nothing leaks through logs or mail scanners. A reset revokes every session.
-- **Enumeration**: registration, resend and reset give the same response whether or not the address exists, and send mail in the background. Login does the same hashing work for unknown addresses. Registering an address that is taken sends its owner an email. Usernames are public by design. Unverified accounts are deleted after 7 days.
-- **Throttling**: Redis counters per network, per account and per pair, counted before the attempt so that parallel guesses do not slip through. Waits double after repeated attempts. The wait for an account alone never passes 30 seconds, because a long one would let anyone lock out anyone. IPv6 clients are counted per /64.
+- **Emailed codes**: ten random characters (50 bits), typed into the app. Stored as an HMAC under a key derived from `AUTH_SECRET`, single use, and only the newest works. Verification lasts 24 hours, an email change one hour, a password reset 30 minutes. There are no links, so nothing leaks through logs or mail scanners. Verifying an address also needs the password of the registration, so nobody can slip their own registration under the owner's code. A reset revokes every session, and any change of credentials voids all codes.
+- **Enumeration**: registration, resend and reset give the same response whether or not the address exists, and do the work that differs in the background. Login does the same hashing work for unknown addresses, and treats an unverified account as a wrong password. Registering an address that is taken sends its owner an email. Usernames are public by design. Unverified accounts are deleted after 7 days.
+- **Throttling**: Redis counters per network, per account and per pair, counted before the attempt so that parallel guesses do not slip through. Waits double after repeated attempts. Limits that a stranger can use up for somebody else stay short, 30 seconds for signing in and 10 minutes for mail, so nobody is locked out for long. Someone with many networks can still keep such a wait going. IPv6 clients are counted per /64.
 - **Sensitive changes** (password, email, deactivation, deletion) require the current password.
-- **Audit**: sign-ins, failures, password and email changes, revocations and token reuse are recorded for 180 days, without secrets.
+- **Audit**: sign-ins, failures, password and email changes, revocations and token reuse are recorded for 180 days, without secrets. Two lost refresh answers in a row look like token reuse and end the session.
 
 ### No cookies, no CSRF
 
@@ -93,4 +93,4 @@ Only `http` and `https` on ports 80 and 443. The host is resolved first, every a
 
 ## Secrets
 
-All secrets come from the environment and are validated at start. The API refuses to start in production with a missing, short or development value. Secrets, tokens, passwords and message content are never logged.
+All secrets come from the environment and are validated at start. Mail in production is refused unless the connection is encrypted. The API refuses to start in production with a missing, short or development value. Secrets, tokens, passwords and message content are never logged.

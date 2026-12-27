@@ -17,12 +17,15 @@ const storedSchema = z.object({ apiUrl: z.string(), refreshToken: z.string() });
  */
 export class SessionStore {
   private memory: string | null = null;
+  private readonly next: string;
 
   constructor(
     private readonly file: string,
     private readonly apiUrl: string,
     private readonly cipher: Cipher,
-  ) {}
+  ) {
+    this.next = `${file}.new`;
+  }
 
   persists(): Promise<boolean> {
     return this.cipher.isAvailable();
@@ -57,21 +60,20 @@ export class SessionStore {
     if (!(await this.persists())) return;
     const data = await this.cipher.encrypt(JSON.stringify({ apiUrl: this.apiUrl, refreshToken }));
     // Written beside the old file and swapped in, so a crash leaves one complete version.
-    const next = `${this.file}.new`;
     await mkdir(dirname(this.file), { recursive: true });
-    const handle = await open(next, 'w', 0o600);
+    const handle = await open(this.next, 'w', 0o600);
     try {
       await handle.writeFile(data);
       await handle.sync();
     } finally {
       await handle.close();
     }
-    await rename(next, this.file);
+    await rename(this.next, this.file);
   }
 
   async clear(): Promise<void> {
     this.memory = null;
-    await rm(this.file, { force: true });
+    await Promise.all([rm(this.file, { force: true }), rm(this.next, { force: true })]);
   }
 }
 

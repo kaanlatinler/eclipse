@@ -50,6 +50,27 @@ test.afterAll(async () => {
   await backend.stop();
 });
 
+test('lets somebody who closed the app verify later', async () => {
+  const later = `l_${username}@test.example`;
+  await button('Create an account').click();
+  await page.getByLabel('Email').fill(later);
+  await page.getByLabel('Username').fill(`l_${username}`);
+  await page.getByLabel('Password').fill(password);
+  await button('Create account').click();
+  const code = await codeFrom(later, 'Verify');
+  await app.close();
+  ({ app, page } = await launch(profile));
+
+  await button('Verify your email').click();
+  await page.getByLabel('Email').fill(later);
+  await page.getByLabel('Password').fill(password);
+  await page.getByLabel('Code').fill(code);
+  await button('Verify email').click();
+  await expect(heading(`l_${username}`)).toBeVisible();
+  await button('Sign out').click();
+  await expect(heading('Sign in to Eclipse')).toBeVisible();
+});
+
 test('registers, verifies the email and gets in', async () => {
   await button('Create an account').click();
   await page.getByLabel('Email').fill(email);
@@ -202,6 +223,7 @@ test('resets a forgotten password', async () => {
 
 test('signs out, and refuses a wrong password', async () => {
   await button('Sign out').click();
+  await expect(heading('Sign in to Eclipse')).toBeVisible();
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill('not my password');
   await button('Sign in').click();

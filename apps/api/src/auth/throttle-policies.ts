@@ -17,7 +17,9 @@ const LOGIN_NETWORK = policy('login-network', 30, 5 * SECOND, 15 * MINUTE, HOUR)
 // Short waits only. A long one would let anybody lock somebody else out.
 const LOGIN_ACCOUNT = policy('login-account', 20, 2 * SECOND, 30 * SECOND, HOUR);
 const REGISTER_NETWORK = policy('register-network', 10, MINUTE, HOUR, HOUR);
-const MAIL_ADDRESS = policy('mail-address', 3, MINUTE, 6 * HOUR, 24 * HOUR);
+const MAIL_PAIR = policy('mail-pair', 3, MINUTE, 6 * HOUR, 24 * HOUR);
+// Protects an inbox from floods. Short waits, so a stranger cannot stop a password reset.
+const MAIL_ADDRESS = policy('mail-address', 5, MINUTE, 10 * MINUTE, HOUR);
 const MAIL_NETWORK = policy('mail-network', 10, MINUTE, HOUR, HOUR);
 const CODE_ACCOUNT = policy('code-account', 10, 5 * SECOND, MINUTE, HOUR);
 const CODE_NETWORK = policy('code-network', 30, 5 * SECOND, 15 * MINUTE, HOUR);
@@ -34,6 +36,7 @@ export const throttleFor = {
   ],
   register: (ip: string): ThrottleKey[] => [{ policy: REGISTER_NETWORK, subject: networkOf(ip) }],
   mail: (email: string, ip: string): ThrottleKey[] => [
+    { policy: MAIL_PAIR, subject: `${email} ${networkOf(ip)}` },
     { policy: MAIL_ADDRESS, subject: email },
     { policy: MAIL_NETWORK, subject: networkOf(ip) },
   ],

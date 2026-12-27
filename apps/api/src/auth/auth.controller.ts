@@ -57,7 +57,7 @@ export class AuthController {
     @Body({ schema: verifyEmailSchema }) body: Parsed<typeof verifyEmailSchema>,
     @ClientIp() ip: string,
   ): Promise<void> {
-    await this.registration.verify(body.email, body.code, ip);
+    await this.registration.verify(body, ip);
   }
 
   @Post('login')

@@ -10,6 +10,7 @@ export type AuditEvent =
   | 'account.deleted'
   | 'login.succeeded'
   | 'login.failed'
+  | 'logout'
   | 'session.revoked'
   | 'sessions.revoked'
   | 'refresh.reused'

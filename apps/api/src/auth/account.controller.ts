@@ -17,7 +17,6 @@ import {
   type sessionListSchema,
 } from '@eclipse/shared';
 import { z } from 'zod';
-import { AuditService } from '../audit/audit.service.js';
 import { ClientIp } from '../http/client-ip.js';
 import { AccountService } from './account.service.js';
 import { type Auth, CurrentAuth } from './auth.decorators.js';
@@ -31,13 +30,12 @@ export class AccountController {
   constructor(
     private readonly accounts: AccountService,
     private readonly sessions: SessionService,
-    private readonly audit: AuditService,
   ) {}
 
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async logout(@CurrentAuth() auth: Auth): Promise<void> {
-    await this.sessions.revoke({ id: auth.sessionId }, 'logout');
+  async logout(@CurrentAuth() auth: Auth, @ClientIp() ip: string): Promise<void> {
+    await this.sessions.logout(auth, ip);
   }
 
   @Get('sessions')
@@ -49,28 +47,18 @@ export class AccountController {
   @Delete('sessions')
   @HttpCode(HttpStatus.NO_CONTENT)
   async revokeOthers(@CurrentAuth() auth: Auth, @ClientIp() ip: string): Promise<void> {
-    const { userId, sessionId } = auth;
-    const count = await this.sessions.revoke({ userId, id: { not: sessionId } }, 'revoked');
-    await this.audit.record({ event: 'sessions.revoked', userId, ip, metadata: { count } });
+    await this.sessions.revokeOthers(auth, ip);
   }
 
   @Delete('sessions/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   async revoke(
-    @CurrentAuth() { userId }: Auth,
+    @CurrentAuth() auth: Auth,
     @Param('id', { schema: z.uuid() }) id: string,
     @ClientIp() ip: string,
   ): Promise<void> {
     // Scoped to the caller, so another person's session looks like a missing one.
-    if ((await this.sessions.revoke({ id, userId }, 'revoked')) === 0) {
-      throw new NotFoundException();
-    }
-    await this.audit.record({
-      event: 'session.revoked',
-      userId,
-      ip,
-      metadata: { sessionId: id },
-    });
+    if (!(await this.sessions.revokeOne(auth, id, ip))) throw new NotFoundException();
   }
 
   @Post('password/change')

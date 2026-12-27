@@ -43,7 +43,6 @@ export const registerSchema = z.object({
 });
 
 export const emailOnlySchema = z.object({ email: emailSchema });
-export const verifyEmailSchema = z.object({ email: emailSchema, code: emailCodeSchema });
 export const resetPasswordSchema = z.object({
   email: emailSchema,
   code: emailCodeSchema,
@@ -52,6 +51,9 @@ export const resetPasswordSchema = z.object({
 
 export const credentialsSchema = z.object({ email: emailSchema, password: currentPasswordSchema });
 export type Credentials = z.infer<typeof credentialsSchema>;
+
+/** The password proves that this registration, not another one for the address, is meant. */
+export const verifyEmailSchema = credentialsSchema.extend({ code: emailCodeSchema });
 
 export const deviceSchema = z.object({
   /** Sent when this device signed in before, so it is listed once. */

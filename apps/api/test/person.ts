@@ -50,11 +50,15 @@ export class Person {
     return this.tokens;
   }
 
+  verify(code: string): request.Test {
+    const { email, password } = this;
+    return this.send('post', '/auth/email/verify', { email, password, code });
+  }
+
   /** Registers, verifies the email and signs in. */
   async join(): Promise<this> {
     await this.register().expect(202);
-    const code = await codeFrom(this.email, 'Verify');
-    await this.send('post', '/auth/email/verify', { email: this.email, code }).expect(204);
+    await this.verify(await codeFrom(this.email, 'Verify')).expect(204);
     await this.signIn();
     return this;
   }

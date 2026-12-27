@@ -19,7 +19,7 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 | `POST /auth/login` public | Access and refresh token |
 | `POST /auth/refresh` public | Rotate the refresh token |
 | `POST /auth/logout` | End this session |
-| `POST /auth/email/verify` public, `POST /auth/email/resend` public | Email and code. Resend always answers 202 |
+| `POST /auth/email/verify` public, `POST /auth/email/resend` public | Email, password and code. Resend always answers 202 |
 | `POST /auth/password/forgot` public, `POST /auth/password/reset` public | Email, code and new password. Forgot always answers 202 |
 | `POST /auth/password/change`, `POST /auth/email/change` | Need the current password |
 | `POST /auth/email/change/confirm` | Code sent to the new address |
