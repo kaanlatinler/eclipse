@@ -34,7 +34,7 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Desktop on Linux, sandboxed: reports an unreachable server and recovers, no Node.js in the page, CSP, navigation, popups, permissions and file serving are locked down.
 - Accounts, against real PostgreSQL, Redis and a mail server: every endpoint, token rotation and reuse, parallel refresh and guesses, throttling, no enumeration by status or body, revocation, reset, email change, deactivation, deletion.
 - The whole account flow in the built desktop app, with and without a system keyring, including restarts and a lost connection.
-- Servers: every endpoint as an outsider (404) and as a plain member (403), role hierarchy and grants, concurrent joins and role changes, private channels through moves and category deletion, bans, transfer and deletion.
+- Servers: every endpoint as an outsider (404) and as a plain member (403), role hierarchy and grants, concurrent joins and role changes, the ways around the rules that a separate review found, private channels through moves and category deletion, bans, transfer and deletion.
 - The server flow with two people in two running apps, from invitation to ban.
 - Not yet run on Windows or macOS.
 

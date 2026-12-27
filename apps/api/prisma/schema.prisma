@@ -70,6 +70,7 @@ model User {
   reportsMade          Report[]                   @relation("Reporter")
   reportsAgainst       Report[]                   @relation("ReportedUser")
   reportsResolved      Report[]                   @relation("ReportResolver")
+  channelPermissions   ChannelPermission[]
   moderationActions    ModerationLog[]            @relation("ModerationActor")
   moderationReceived   ModerationLog[]            @relation("ModerationTarget")
   auditEntries         AuditLog[]
@@ -247,10 +248,9 @@ model ServerMember {
   nickname String?  @db.VarChar(48)
   joinedAt DateTime @default(now()) @db.Timestamptz(3)
 
-  server      Server              @relation(fields: [serverId], references: [id], onDelete: Cascade)
-  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  roles       MemberRole[]
-  permissions ChannelPermission[]
+  server Server       @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roles  MemberRole[]
 
   @@id([serverId, userId])
   @@index([userId])
@@ -424,15 +424,17 @@ model ChannelPermission {
   permission Permission
   effect     PermissionEffect
 
-  channel Channel       @relation(fields: [serverId, channelId], references: [serverId, id], onDelete: Cascade)
-  role    Role?         @relation(fields: [serverId, roleId], references: [serverId, id], onDelete: Cascade)
-  member  ServerMember? @relation(fields: [serverId, userId], references: [serverId, userId], onDelete: Cascade)
+  channel Channel @relation(fields: [serverId, channelId], references: [serverId, id], onDelete: Cascade)
+  role    Role?   @relation(fields: [serverId, roleId], references: [serverId, id], onDelete: Cascade)
+  /// Not the membership: a denial outlives it, so that leaving and coming back does not lift it.
+  user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([channelId, roleId, permission])
   @@unique([channelId, userId, permission])
   @@index([serverId, channelId])
   @@index([serverId, roleId])
   @@index([serverId, userId])
+  @@index([userId])
   @@map("channel_permissions")
 }
 
@@ -860,6 +862,8 @@ enum ModerationAction {
   MEMBER_BANNED
   MEMBER_UNBANNED
   MEMBER_ROLES_CHANGED
+  MEMBER_RENAMED
+  MEMBER_LEFT
   MEMBER_DISCONNECTED
   MEMBER_SERVER_MUTED
   MESSAGE_REMOVED
@@ -870,6 +874,7 @@ enum ModerationAction {
   CHANNEL_UPDATED
   CHANNEL_DELETED
   CHANNEL_PERMISSIONS_CHANGED
+  INVITATION_CREATED
   INVITATION_REVOKED
   SERVER_UPDATED
   OWNERSHIP_TRANSFERRED

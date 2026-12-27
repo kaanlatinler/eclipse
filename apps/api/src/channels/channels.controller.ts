@@ -14,12 +14,13 @@ import {
   channelOrderSchema,
   createChannelSchema,
   updateChannelSchema,
+  idSchema,
 } from '@eclipse/shared';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { type Auth, CurrentAuth } from '../auth/auth.decorators.js';
 import { ChannelsService } from './channels.service.js';
 
-const id = { schema: z.uuid() };
+const id = { schema: idSchema };
 
 @Controller()
 export class ChannelsController {

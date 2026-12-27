@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { idSchema } from './ids.js';
 import { channelPermissionSchema, permissionSchema } from './permissions.js';
 
 /** One line of text. Control characters and invisible direction marks could disguise a name. */
@@ -13,11 +14,12 @@ const nameSchema = (max: number) =>
       'This name has characters that cannot be shown',
     )
     .regex(/[^\p{Cf}\p{Z}\p{M}]/u, 'Enter a name');
-/** Empty text means none. */
+/** Empty text means none. Tabs and line breaks are fine, other control characters are not. */
 const textSchema = (max: number) =>
   z
     .string()
     .trim()
+    .regex(/^(?:\P{Cc}|[\t\n\r])*$/u, 'This text has characters that cannot be shown')
     .max(max, `Use at most ${max} characters`)
     .transform((value) => value || null)
     .nullable();
@@ -43,17 +45,17 @@ export const updateServerSchema = z.object({
   description: textSchema(500).optional(),
 });
 export const transferServerSchema = z.object({
-  userId: z.uuid(),
+  userId: idSchema,
   currentPassword: z.string().min(1, 'Enter your password').max(128),
 });
 
-export const serverSummarySchema = z.object({ id: z.uuid(), name: z.string() });
+export const serverSummarySchema = z.object({ id: idSchema, name: z.string() });
 export type ServerSummary = z.infer<typeof serverSummarySchema>;
 export const serverListSchema = z.object({ servers: z.array(serverSummarySchema) });
 
 // Roles
 export const roleSchema = z.object({
-  id: z.uuid(),
+  id: idSchema,
   kind: z.enum(['ADMINISTRATOR', 'MODERATOR', 'MEMBER', 'CUSTOM']),
   name: z.string(),
   color: z.string().nullable(),
@@ -73,19 +75,21 @@ export const updateRoleSchema = z.object({
   permissions: z.array(permissionSchema).max(64).transform(unique).optional(),
 });
 /** Every role except the one all members have, highest first. */
-export const roleOrderSchema = z.object({ roleIds: z.array(z.uuid()).max(200) });
-export const memberRolesSchema = z.object({
-  roleIds: z.array(z.uuid()).max(200).transform(unique),
+export const roleOrderSchema = z.object({ roleIds: z.array(idSchema).max(200) });
+/** Only the differences, so that two people who edit at once do not undo each other. */
+export const changeMemberRolesSchema = z.object({
+  add: z.array(idSchema).max(200).transform(unique).default([]),
+  remove: z.array(idSchema).max(200).transform(unique).default([]),
 });
 
 // Channels
 export const channelTypeSchema = z.enum(['CATEGORY', 'TEXT', 'ANNOUNCEMENT', 'VOICE']);
 export const channelSchema = z.object({
-  id: z.uuid(),
+  id: idSchema,
   type: channelTypeSchema,
   name: z.string(),
   description: z.string().nullable(),
-  parentId: z.uuid().nullable(),
+  parentId: idSchema.nullable(),
   userLimit: z.number().nullable(),
   /** What the caller may do in it. */
   permissions: z.array(channelPermissionSchema),
@@ -97,7 +101,7 @@ export const createChannelSchema = z
     type: channelTypeSchema,
     name: nameSchema(80),
     description: textSchema(1000).default(null),
-    parentId: z.uuid().nullable().default(null),
+    parentId: idSchema.nullable().default(null),
     userLimit: userLimitSchema.default(null),
   })
   .refine(({ type, parentId }) => type !== 'CATEGORY' || parentId === null, {
@@ -115,35 +119,42 @@ export const updateChannelSchema = z.object({
 });
 /** Every channel the caller can see, in the new order. */
 export const channelOrderSchema = z.object({
-  channels: z.array(z.object({ id: z.uuid(), parentId: z.uuid().nullable() })).max(500),
+  channels: z.array(z.object({ id: idSchema, parentId: idSchema.nullable() })).max(500),
 });
 
 export const overrideSchema = z.object({
-  roleId: z.uuid().nullable(),
-  userId: z.uuid().nullable(),
+  roleId: idSchema.nullable(),
+  userId: idSchema.nullable(),
   permission: channelPermissionSchema,
   effect: z.enum(['ALLOW', 'DENY']),
 });
 export type ChannelOverride = z.infer<typeof overrideSchema>;
-export const overridesSchema = z
-  .object({ overrides: z.array(overrideSchema).max(1000) })
+export const overridesSchema = z.object({ overrides: z.array(overrideSchema) });
+/** Only the differences. No effect means the override goes away. */
+export const changeOverridesSchema = z
+  .object({
+    changes: z
+      .array(overrideSchema.extend({ effect: z.enum(['ALLOW', 'DENY']).nullable() }))
+      .min(1)
+      .max(200),
+  })
   .refine(
-    ({ overrides }) =>
-      overrides.every(({ roleId, userId }) => (roleId === null) !== (userId === null)),
-    { path: ['overrides'], error: 'Each entry needs either a role or a member' },
+    ({ changes }) => changes.every(({ roleId, userId }) => (roleId === null) !== (userId === null)),
+    { path: ['changes'], error: 'Each entry needs either a role or a member' },
   )
   .refine(
-    ({ overrides }) =>
-      new Set(overrides.map((o) => `${o.roleId ?? o.userId ?? ''} ${o.permission}`)).size ===
-      overrides.length,
-    { path: ['overrides'], error: 'A permission can be set once per role or member' },
+    ({ changes }) =>
+      new Set(changes.map((o) => `${o.roleId ?? o.userId ?? ''} ${o.permission}`)).size ===
+      changes.length,
+    { path: ['changes'], error: 'A permission can be set once per role or member' },
   );
+export type OverrideChange = z.infer<typeof changeOverridesSchema>['changes'][number];
 
 export const serverSchema = z.object({
-  id: z.uuid(),
+  id: idSchema,
   name: z.string(),
   description: z.string().nullable(),
-  ownerId: z.uuid(),
+  ownerId: idSchema,
   /** What the caller may do in the server as a whole. */
   permissions: z.array(permissionSchema),
   /** Position of the caller's highest role. */
@@ -157,7 +168,7 @@ export type Server = z.infer<typeof serverSchema>;
 
 // Members
 export const memberSchema = z.object({
-  userId: z.uuid(),
+  userId: idSchema,
   username: z.string(),
   displayName: z.string(),
   nickname: z.string().nullable(),
@@ -165,23 +176,28 @@ export const memberSchema = z.object({
   accentColor: z.string().nullable(),
   customStatus: z.string().nullable(),
   /** Without the role that every member has. */
-  roleIds: z.array(z.uuid()),
+  roleIds: z.array(idSchema),
   joinedAt: z.iso.datetime(),
 });
 export type Member = z.infer<typeof memberSchema>;
 export const memberPageSchema = z.object({
   items: z.array(memberSchema),
-  nextCursor: z.uuid().nullable(),
+  nextCursor: idSchema.nullable(),
 });
 export const memberQuerySchema = z.object({
-  q: z.string().trim().max(48).optional(),
-  after: z.uuid().optional(),
+  q: z
+    .string()
+    .trim()
+    .max(48)
+    .regex(/^\P{Cc}*$/u)
+    .optional(),
+  after: idSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 export const updateMemberSchema = z.object({ nickname: nameSchema(48).nullable() });
 
 export const banSchema = z.object({
-  userId: z.uuid(),
+  userId: idSchema,
   username: z.string(),
   displayName: z.string(),
   reason: z.string().nullable(),
@@ -192,7 +208,7 @@ export const createBanSchema = z.object({ reason: textSchema(500).default(null) 
 
 // Invitations
 export const invitationSchema = z.object({
-  id: z.uuid(),
+  id: idSchema,
   code: z.string(),
   createdBy: z.string().nullable(),
   maxUses: z.number().nullable(),
@@ -220,6 +236,6 @@ export const invitationPreviewSchema = z.object({
   description: z.string().nullable(),
   memberCount: z.number(),
   /** Set when the caller is already a member. */
-  serverId: z.uuid().nullable(),
+  serverId: idSchema.nullable(),
 });
-export const joinedServerSchema = z.object({ serverId: z.uuid() });
+export const joinedServerSchema = z.object({ serverId: idSchema });

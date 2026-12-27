@@ -45,8 +45,19 @@ export class UsersService {
   }
 
   /**
+   * Everything else that touches members locks the server first and then the person. Erasing
+   * follows the same order, so it cannot deadlock with a kick or a ban.
+   */
+  async lockServersOf(userId: string, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.$queryRaw`
+      SELECT 1 FROM "servers"
+      WHERE "id" IN (SELECT "serverId" FROM "server_members" WHERE "userId" = ${userId}::uuid)
+      ORDER BY "id" FOR UPDATE`;
+  }
+
+  /**
    * Erases a person and keeps a nameless row for the messages they wrote.
-   * The caller holds the lock on the user's row.
+   * The caller holds the locks of `lockServersOf` and then the one on the user's row.
    */
   async erase(userId: string, tx: Prisma.TransactionClient): Promise<void> {
     if ((await tx.server.count({ where: { ownerId: userId } })) > 0) {
@@ -61,6 +72,7 @@ export class UsersService {
     await tx.emailToken.deleteMany({ where: { userId } });
     await tx.userSettings.deleteMany({ where: { userId } });
     await tx.serverMember.deleteMany({ where: { userId } });
+    await tx.channelPermission.deleteMany({ where: { userId } });
     await tx.friendship.deleteMany({ where: either('userAId', 'userBId') });
     await tx.friendRequest.deleteMany({ where: either('senderId', 'receiverId') });
     await tx.blockedUser.deleteMany({ where: either('blockerId', 'blockedId') });

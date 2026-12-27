@@ -152,6 +152,7 @@ export class AccountService {
         await this.users.erase(auth.userId, tx);
         await this.audit.record({ event: 'account.deleted', userId: auth.userId, ip }, tx);
       },
+      (tx) => this.users.lockServersOf(auth.userId, tx),
     );
   }
 
@@ -168,8 +169,11 @@ export class AccountService {
     { userId }: Auth,
     provenHash: string | null,
     change: (tx: Prisma.TransactionClient, user: { email: string }) => Promise<Result>,
+    /** Locks that must be taken before the one on the user. */
+    lockFirst?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<Result> {
     return this.prisma.$transaction(async (tx) => {
+      await lockFirst?.(tx);
       const { passwordHash, email, status } = await lockUser(userId, tx);
       if (passwordHash !== provenHash || !email || status !== 'ACTIVE') throw wrongPassword();
       return change(tx, { email });

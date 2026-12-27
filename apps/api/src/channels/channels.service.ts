@@ -55,7 +55,9 @@ export class ChannelsService {
     return this.permissions.change(userId, serverId, async (tx, access) => {
       requirePermission(access, 'MANAGE_CHANNELS');
       const visible = await this.permissions.visibleChannels(access, tx);
-      if (values.parentId) requireCategory(visible, values.parentId);
+      if (values.parentId) {
+        requirePermission(findCategory(visible, values.parentId), 'MANAGE_CHANNELS');
+      }
       if ((await tx.channel.count({ where: { serverId } })) >= MAX_CHANNELS) {
         throw new ApiError(
           HttpStatus.CONFLICT,
@@ -153,18 +155,21 @@ export class ChannelsService {
       ) {
         throw outOfDate('The channels have changed. Look at them again.');
       }
+      const moved: string[] = [];
       for (const { id, parentId } of channels) {
         const entry = byId.get(id);
         if (!entry || entry.channel.parentId === parentId) continue;
         requirePermission(entry, 'MANAGE_CHANNELS');
         if (parentId !== null) {
-          requireCategory(visible, parentId);
+          requirePermission(findCategory(visible, parentId), 'MANAGE_CHANNELS');
           if (entry.channel.type === 'CATEGORY') throw new NotFoundException();
+          await this.overrides.requireAttachable(access, parentId, id, tx);
         }
         if (entry.channel.parentId) {
           await this.overrides.detach(serverId, entry.channel.parentId, id, tx);
         }
         await tx.channel.update({ where: { id }, data: { parentId } });
+        moved.push(entry.channel.name);
       }
       const hidden = await tx.channel.findMany({
         where: { serverId, id: { notIn: channels.map(({ id }) => id) } },
@@ -173,15 +178,27 @@ export class ChannelsService {
       for (const [position, { id }] of [...channels, ...hidden].entries()) {
         await tx.channel.update({ where: { id }, data: { position } });
       }
+      await this.log.record(
+        {
+          serverId,
+          actorId: userId,
+          action: 'CHANNEL_UPDATED',
+          details: { reordered: true, moved },
+        },
+        tx,
+      );
       return this.listVisible(access, tx);
     });
   }
 }
 
-function requireCategory(visible: { channel: StoredChannel }[], id: string): void {
-  if (!visible.some(({ channel }) => channel.id === id && channel.type === 'CATEGORY')) {
-    throw new NotFoundException();
-  }
+function findCategory<Entry extends { channel: StoredChannel }>(
+  visible: Entry[],
+  id: string,
+): Entry {
+  const found = visible.find(({ channel }) => channel.id === id && channel.type === 'CATEGORY');
+  if (!found) throw new NotFoundException();
+  return found;
 }
 
 function present(channel: StoredChannel, permissions: Set<Permission>): Channel {

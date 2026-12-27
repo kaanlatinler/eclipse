@@ -11,16 +11,17 @@ import {
 } from '@nestjs/common';
 import {
   createRoleSchema,
-  memberRolesSchema,
+  changeMemberRolesSchema,
   type Role,
   roleOrderSchema,
   updateRoleSchema,
+  idSchema,
 } from '@eclipse/shared';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { type Auth, CurrentAuth } from '../auth/auth.decorators.js';
 import { RolesService } from './roles.service.js';
 
-const id = { schema: z.uuid() };
+const id = { schema: idSchema };
 
 @Controller('servers/:serverId')
 export class RolesController {
@@ -64,14 +65,14 @@ export class RolesController {
     await this.roles.delete(userId, serverId, roleId);
   }
 
-  @Put('members/:userId/roles')
+  @Patch('members/:userId/roles')
   @HttpCode(HttpStatus.NO_CONTENT)
   async assign(
     @CurrentAuth() { userId }: Auth,
     @Param('serverId', id) serverId: string,
     @Param('userId', id) targetId: string,
-    @Body({ schema: memberRolesSchema }) body: z.output<typeof memberRolesSchema>,
+    @Body({ schema: changeMemberRolesSchema }) body: z.output<typeof changeMemberRolesSchema>,
   ): Promise<void> {
-    await this.roles.assign(userId, serverId, targetId, body.roleIds);
+    await this.roles.assign(userId, serverId, targetId, body);
   }
 }

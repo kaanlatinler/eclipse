@@ -1,10 +1,10 @@
-import { Body, Controller, Get, Param, Put } from '@nestjs/common';
-import { type ChannelOverride, overridesSchema } from '@eclipse/shared';
-import { z } from 'zod';
+import { Body, Controller, Get, Param, Patch } from '@nestjs/common';
+import { type ChannelOverride, changeOverridesSchema, idSchema } from '@eclipse/shared';
+import type { z } from 'zod';
 import { type Auth, CurrentAuth } from '../auth/auth.decorators.js';
 import { OverridesService } from './overrides.service.js';
 
-const id = { schema: z.uuid() };
+const id = { schema: idSchema };
 
 @Controller('channels/:channelId/permissions')
 export class OverridesController {
@@ -18,12 +18,12 @@ export class OverridesController {
     return { overrides: await this.overrides.list(userId, channelId) };
   }
 
-  @Put()
-  async replace(
+  @Patch()
+  async change(
     @CurrentAuth() { userId }: Auth,
     @Param('channelId', id) channelId: string,
-    @Body({ schema: overridesSchema }) body: z.output<typeof overridesSchema>,
+    @Body({ schema: changeOverridesSchema }) body: z.output<typeof changeOverridesSchema>,
   ): Promise<{ overrides: ChannelOverride[] }> {
-    return { overrides: await this.overrides.replace(userId, channelId, body.overrides) };
+    return { overrides: await this.overrides.change(userId, channelId, body.changes) };
   }
 }

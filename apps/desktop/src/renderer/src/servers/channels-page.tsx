@@ -5,6 +5,7 @@ import {
   type ChannelOverride,
   channelTypeSchema,
   createChannelSchema,
+  type OverrideChange,
   type Server,
   updateChannelSchema,
 } from '@eclipse/shared';
@@ -317,21 +318,22 @@ function AccessForm({
 }: ChannelProps & { saved: ChannelOverride[] }) {
   const roles = server.roles.filter(({ position }) => position < server.rank);
   const [roleId, setRoleId] = useState(roles.at(-1)?.id ?? '');
-  const [overrides, setOverrides] = useState(saved);
+  const [changes, setChanges] = useState<OverrideChange[]>([]);
   const form = useForm(z.object({}), async () => {
     const path = `/channels/${channel.id}/permissions`;
-    await change(server.id, 'PUT', path, { overrides });
+    if (changes.length > 0) await change(server.id, 'PATCH', path, { changes });
     onDone();
   });
   const set = (permission: ChannelOverride['permission'], effect: string) => {
-    const others = overrides.filter(
-      (entry) => entry.roleId !== roleId || entry.permission !== permission,
-    );
-    setOverrides(
-      effect === 'ALLOW' || effect === 'DENY'
-        ? [...others, { roleId, userId: null, permission, effect }]
-        : others,
-    );
+    setChanges([
+      ...changes.filter((entry) => entry.roleId !== roleId || entry.permission !== permission),
+      {
+        roleId,
+        userId: null,
+        permission,
+        effect: effect === 'ALLOW' || effect === 'DENY' ? effect : null,
+      },
+    ]);
   };
   if (roles.length === 0) return <p>There is no role below yours.</p>;
   return (
@@ -352,7 +354,7 @@ function AccessForm({
       <ul className="space-y-1.5">
         {CHANNEL_PERMISSIONS.filter((name) => !NOT_FOR[channel.type]?.includes(name)).map(
           (name) => {
-            const current = overrides.find(
+            const current = [...changes, ...saved].find(
               (entry) => entry.roleId === roleId && entry.permission === name,
             );
             return (

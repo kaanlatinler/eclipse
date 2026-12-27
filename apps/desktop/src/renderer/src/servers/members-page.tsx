@@ -188,7 +188,10 @@ function Roles({ member, server, onDone }: ActionProps) {
   const isOwner = server.rank === Number.MAX_SAFE_INTEGER;
   const form = useForm(z.object({}), async () => {
     const path = `${serverPath(server.id)}/members/${member.userId}/roles`;
-    await change(server.id, 'PUT', path, { roleIds: [...roleIds] });
+    await change(server.id, 'PATCH', path, {
+      add: [...roleIds].filter((id) => !member.roleIds.includes(id)),
+      remove: member.roleIds.filter((id) => !roleIds.has(id)),
+    });
     onDone();
   });
   return (

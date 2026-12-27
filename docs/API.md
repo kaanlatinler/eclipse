@@ -46,9 +46,9 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 | `GET · POST /servers/:id/invitations`, `DELETE /servers/:id/invitations/:id` | |
 | `GET /invitations/:code`, `POST /invitations/:code/accept`, `POST /invitations/:code/send` | Preview, join, send to a friend |
 | `POST /servers/:id/roles`, `PATCH · DELETE /servers/:id/roles/:roleId`, `PUT /servers/:id/roles/order` | |
-| `PUT /servers/:id/members/:userId/roles` | Replace a member's roles |
+| `PATCH /servers/:id/members/:userId/roles` | Roles to add and to remove |
 | `POST /servers/:id/channels`, `PUT /servers/:id/channels/order` | |
-| `PATCH · DELETE /channels/:id`, `GET · PUT /channels/:id/permissions` | Put replaces the overrides you may change |
+| `PATCH · DELETE /channels/:id`, `GET · PATCH /channels/:id/permissions` | Patch takes only the differences, so two editors do not undo each other |
 | `GET /servers/:id/moderation-log`, `GET /servers/:id/reports`, `POST /servers/:id/reports/:id/resolve` | |
 
 ### messages

@@ -5,6 +5,7 @@ import {
   channelPermissions,
   foldOverrides,
   type Override,
+  type OverrideChange,
   type Permission,
   type Role,
   type Server,
@@ -49,7 +50,7 @@ describe('servers', () => {
       (await owner.send('post', `${path}/roles`, { name, permissions }).expect(201)).body as Role;
     const assign = (target: Person, ...roles: Role[]) =>
       owner
-        .send('put', `${path}/members/${idOf(target)}/roles`, { roleIds: roles.map((r) => r.id) })
+        .send('patch', `${path}/members/${idOf(target)}/roles`, { add: roles.map((r) => r.id) })
         .expect(204);
     const addChannel = async (body: object): Promise<Channel> =>
       (
@@ -57,9 +58,9 @@ describe('servers', () => {
           .send('post', `${path}/channels`, { type: 'TEXT', name: 'room', ...body })
           .expect(201)
       ).body as Channel;
-    const setOverrides = (channel: Channel, overrides: Partial<Override>[], who = owner) =>
-      who.send('put', `/channels/${channel.id}/permissions`, {
-        overrides: overrides.map((entry) => ({ roleId: null, userId: null, ...entry })),
+    const setOverrides = (channel: Channel, changes: Partial<OverrideChange>[], who = owner) =>
+      who.send('patch', `/channels/${channel.id}/permissions`, {
+        changes: changes.map((entry) => ({ roleId: null, userId: null, ...entry })),
       });
     const memberRole = (await view()).roles.at(-1) as Role;
     return {
@@ -126,7 +127,7 @@ describe('servers', () => {
       ['get', `${path}/members`],
       ['patch', `${path}/members/${idOf(owner)}`, { nickname: 'x' }],
       ['delete', `${path}/members/${idOf(owner)}`],
-      ['put', `${path}/members/${idOf(outsider)}/roles`, { roleIds: [role] }],
+      ['patch', `${path}/members/${idOf(outsider)}/roles`, { add: [role] }],
       ['get', `${path}/bans`],
       ['put', `${path}/bans/${idOf(owner)}`, {}],
       ['delete', `${path}/bans/${idOf(owner)}`],
@@ -142,7 +143,11 @@ describe('servers', () => {
       ['patch', `/channels/${channel?.id ?? ''}`, { name: 'x' }],
       ['delete', `/channels/${channel?.id ?? ''}`],
       ['get', `/channels/${channel?.id ?? ''}/permissions`],
-      ['put', `/channels/${channel?.id ?? ''}/permissions`, { overrides: [] }],
+      [
+        'patch',
+        `/channels/${channel?.id ?? ''}/permissions`,
+        { changes: [{ roleId: role, userId: null, permission: 'SPEAK', effect: 'ALLOW' }] },
+      ],
     ];
     for (const [method, url, body] of calls) {
       const answer = await outsider.send(method, url, body);
@@ -165,7 +170,7 @@ describe('servers', () => {
       ['post', `${path}/transfer`, { userId: idOf(member), currentPassword: PASSWORD }],
       ['patch', `${path}/members/${idOf(other)}`, { nickname: 'x' }],
       ['delete', `${path}/members/${idOf(other)}`],
-      ['put', `${path}/members/${idOf(member)}/roles`, { roleIds: [roles[0]?.id] }],
+      ['patch', `${path}/members/${idOf(member)}/roles`, { add: [roles[0]?.id] }],
       ['get', `${path}/bans`],
       ['put', `${path}/bans/${idOf(owner)}`, {}],
       ['get', `${path}/invitations`],
@@ -209,9 +214,9 @@ describe('servers', () => {
       await put(order).expect(403);
 
       const give = (who: Person, ...ids: string[]) =>
-        manager.send('put', `${path}/members/${idOf(who)}/roles`, { roleIds: ids });
+        manager.send('patch', `${path}/members/${idOf(who)}/roles`, { add: ids });
       await give(target, low.id).expect(403);
-      await give(manager, manage.id, strong.id).expect(403);
+      await give(manager, strong.id).expect(403);
       await manager.send('patch', `${path}/roles/${manage.id}`, { permissions: [] }).expect(403);
       const edit = (permissions: Permission[]) =>
         manager.send('patch', `${path}/roles/${memberRole.id}`, { permissions });
@@ -239,7 +244,7 @@ describe('servers', () => {
       await assign(manager, manage);
       await assign(target, strong);
       await manager
-        .send('put', `${path}/members/${idOf(target)}/roles`, { roleIds: [] })
+        .send('patch', `${path}/members/${idOf(target)}/roles`, { remove: [strong.id] })
         .expect(403);
       await manager.send('delete', `${path}/roles/${strong.id}`).expect(403);
       await manager.send('patch', `${path}/roles/${strong.id}`, { permissions: [] }).expect(403);
@@ -251,7 +256,7 @@ describe('servers', () => {
       const [adminRole, moderator] = (await view()).roles as [Role, Role];
       await assign(admin, adminRole);
       const roles = (who: Person, ...roleIds: string[]) =>
-        admin.send('put', `${path}/members/${idOf(who)}/roles`, { roleIds });
+        admin.send('patch', `${path}/members/${idOf(who)}/roles`, { add: roleIds });
       await roles(other, adminRole.id).expect(403);
       await roles(other, moderator.id).expect(204);
       await admin
@@ -284,7 +289,7 @@ describe('servers', () => {
       const member = await here.addMember();
       const { owner, path } = here;
       await owner
-        .send('put', `${path}/members/${idOf(member)}/roles`, { roleIds: [foreign.id] })
+        .send('patch', `${path}/members/${idOf(member)}/roles`, { add: [foreign.id] })
         .expect(404);
       await owner.send('patch', `${path}/roles/${foreign.id}`, { name: 'x' }).expect(404);
       await owner
@@ -306,7 +311,7 @@ describe('servers', () => {
           .send('patch', `${path}/roles/${memberRole.id}`, { permissions: [] })
           .expect(200);
         const [demoted, granted] = await Promise.all([
-          owner.send('put', `${path}/members/${idOf(manager)}/roles`, { roleIds: [] }),
+          owner.send('patch', `${path}/members/${idOf(manager)}/roles`, { remove: [manage.id] }),
           manager.send('patch', `${path}/roles/${memberRole.id}`, {
             permissions: ['MANAGE_ROLES'],
           }),
@@ -420,7 +425,7 @@ describe('servers', () => {
       const manager = await addMember();
       await assign(manager, manage);
       const channel = await addChannel({});
-      const entry = (permission: Permission, target: Partial<Override>) => [
+      const entry = (permission: OverrideChange['permission'], target: Partial<OverrideChange>) => [
         { ...target, permission, effect: 'ALLOW' as const },
       ];
       const role = { roleId: memberRole.id };
@@ -428,14 +433,18 @@ describe('servers', () => {
       await setOverrides(channel, entry('SPEAK', { userId: idOf(manager) }), manager).expect(403);
       await setOverrides(channel, entry('SPEAK', { roleId: manage.id }), manager).expect(403);
       await setOverrides(channel, entry('SPEAK', role), manager).expect(200);
-      await setOverrides(channel, entry('KICK_MEMBERS', role)).expect(400);
+      await setOverrides(channel, entry('KICK_MEMBERS' as 'SPEAK', role)).expect(400);
       expect((await view(manager)).channels.find(({ id }) => id === channel.id)).toBeDefined();
 
       // Losing a right in the channel also loses the right to hand it back.
       await setOverrides(channel, [
         { roleId: manage.id, permission: 'SEND_MESSAGES', effect: 'DENY' },
       ]).expect(200);
-      await setOverrides(channel, [], manager).expect(403);
+      await setOverrides(
+        channel,
+        [{ roleId: memberRole.id, permission: 'SEND_MESSAGES', effect: 'DENY' }],
+        manager,
+      ).expect(403);
     });
 
     it('keep hidden channels in place, and notice a stale order', async () => {
@@ -518,9 +527,11 @@ describe('servers', () => {
     });
 
     it('never let a ban and an accept both win', async () => {
-      const { owner, id, path, invite } = await setup();
+      const { owner, id, path, invite, addMember } = await setup();
       for (let round = 0; round < 5; round++) {
-        const [person, code] = [await join(), await invite()];
+        // Known here, or there would be nobody to ban.
+        const [person, code] = [await addMember(), await invite()];
+        await person.send('post', `${path}/leave`).expect(204);
         await Promise.all([
           person.send('post', `/invitations/${code}/accept`),
           owner.send('put', `${path}/bans/${idOf(person)}`, {}).expect(204),
@@ -593,14 +604,179 @@ describe('servers', () => {
       await owner.send('post', `${path}/delete`, { currentPassword: PASSWORD }).expect(204);
       expect(await prisma.channel.count({ where: { serverId: id } })).toBe(0);
       expect(await prisma.serverMember.count({ where: { serverId: id } })).toBe(0);
+      const audit = await prisma.auditLog.findMany({ where: { userId: idOf(owner) } });
+      expect(audit).toContainEqual(expect.objectContaining({ event: 'server.deleted' }));
     });
 
     it('records what moderators do', async () => {
       const { owner, id, path, addMember } = await setup();
       const member = await addMember();
       await owner.send('delete', `${path}/members/${idOf(member)}`).expect(204);
-      const [entry] = await prisma.moderationLog.findMany({ where: { serverId: id } });
+      const [entry] = await prisma.moderationLog.findMany({
+        where: { serverId: id, action: { not: 'INVITATION_CREATED' } },
+      });
       expect(entry).toMatchObject({ action: 'MEMBER_KICKED', targetUserId: idOf(member) });
+    });
+  });
+
+  // Each of these was possible before a review found it.
+  describe('ways around the rules', () => {
+    it('an ID in capitals is the same person', async () => {
+      const { owner, path, view, addMember, assign } = await setup();
+      const moderator = await addMember();
+      await assign(moderator, (await view()).roles[1] as Role);
+      const shouted = idOf(owner).toUpperCase();
+      await moderator.send('delete', `${path}/members/${shouted}`).expect(403);
+      await moderator.send('put', `${path}/bans/${shouted}`, {}).expect(403);
+      await owner.send('get', path.toUpperCase().replace('/SERVERS', '/servers')).expect(200);
+    });
+
+    it('a role cannot be handed on with channel rights the actor lacks', async () => {
+      const {
+        owner,
+        path,
+        view,
+        addMember,
+        addRole,
+        assign,
+        addChannel,
+        setOverrides,
+        memberRole,
+      } = await setup();
+      const staff = await addRole([], 'Staff');
+      const muted = await addRole([], 'Muted');
+      const manage = await addRole(['MANAGE_ROLES'], 'Manager');
+      const { roles } = await view();
+      const order = [roles[0], roles[1], manage, staff, muted].map((role) => role?.id);
+      await owner.send('put', `${path}/roles/order`, { roleIds: order }).expect(200);
+      const secret = await addChannel({ name: 'secret' });
+      await setOverrides(secret, [
+        { roleId: memberRole.id, permission: 'VIEW_CHANNEL', effect: 'DENY' },
+        { roleId: staff.id, permission: 'VIEW_CHANNEL', effect: 'ALLOW' },
+      ]).expect(200);
+      const open = await addChannel({ name: 'open' });
+      await setOverrides(open, [
+        { roleId: muted.id, permission: 'SEND_MESSAGES', effect: 'DENY' },
+      ]).expect(200);
+      const manager = await addMember();
+      await assign(manager, manage, muted);
+      const own = `${path}/members/${idOf(manager)}/roles`;
+      await manager.send('patch', own, { add: [staff.id] }).expect(403);
+      await manager.send('patch', own, { remove: [muted.id] }).expect(403);
+      await manager.send('delete', `${path}/roles/${muted.id}`).expect(403);
+      await manager.send('delete', `${path}/roles/${staff.id}`).expect(403);
+      expect((await view(manager)).channels.map(({ name }) => name)).not.toContain('secret');
+    });
+
+    it('a move into a category cannot hand out what the category allows', async () => {
+      const { path, view, addMember, addRole, assign, addChannel, setOverrides } = await setup();
+      const helper = await addRole(['MANAGE_CHANNELS'], 'Helper');
+      const generous = await addChannel({ type: 'CATEGORY', name: 'generous' });
+      await setOverrides(generous, [
+        { roleId: helper.id, permission: 'MANAGE_MESSAGES', effect: 'ALLOW' },
+      ]).expect(200);
+      const closed = await addChannel({ type: 'CATEGORY', name: 'closed' });
+      await setOverrides(closed, [
+        { roleId: helper.id, permission: 'MANAGE_CHANNELS', effect: 'DENY' },
+      ]).expect(200);
+      const plain = await addChannel({ type: 'CATEGORY', name: 'plain' });
+      const person = await addMember();
+      await assign(person, helper);
+      const { channels } = await view(person);
+      const general = channels.find(({ name }) => name === 'general');
+      const move = (parentId: string) =>
+        person.send('put', `${path}/channels/order`, {
+          channels: channels.map((entry) => ({
+            id: entry.id,
+            parentId: entry === general ? parentId : entry.parentId,
+          })),
+        });
+      await move(generous.id).expect(403);
+      await move(closed.id).expect(403);
+      await person
+        .send('post', `${path}/channels`, { type: 'TEXT', name: 'x', parentId: closed.id })
+        .expect(403);
+      await move(plain.id).expect(200);
+    });
+
+    it('leaving and coming back does not lift a personal denial', async () => {
+      const { path, view, addMember, addChannel, setOverrides } = await setup();
+      const member = await addMember();
+      const channel = await addChannel({ name: 'not for them' });
+      const entry = { userId: idOf(member), permission: 'VIEW_CHANNEL' } as const;
+      await setOverrides(channel, [
+        { ...entry, effect: 'DENY' },
+        { ...entry, permission: 'SPEAK', effect: 'ALLOW' },
+      ]).expect(200);
+      await member.send('post', `${path}/leave`).expect(204);
+      // Nothing new for somebody who is gone, but the denial can be lifted.
+      await setOverrides(channel, [{ ...entry, permission: 'SPEAK', effect: 'DENY' }]).expect(404);
+      await addMember(member);
+      const names = async () => (await view(member)).channels.map(({ name }) => name);
+      expect(await names()).toEqual(['general', 'Lounge']);
+      expect(
+        await prisma.channelPermission.count({ where: { channelId: channel.id, effect: 'ALLOW' } }),
+      ).toBe(0);
+      await setOverrides(channel, [{ ...entry, effect: null }]).expect(200);
+      expect(await names()).toContain('not for them');
+    });
+
+    it('two people who edit permissions at once do not undo each other', async () => {
+      const { addChannel, setOverrides, memberRole } = await setup();
+      const channel = await addChannel({});
+      const entry = { roleId: memberRole.id, effect: 'DENY' } as const;
+      await Promise.all([
+        setOverrides(channel, [{ ...entry, permission: 'VIEW_CHANNEL' }]).expect(200),
+        setOverrides(channel, [{ ...entry, permission: 'SPEAK' }]).expect(200),
+      ]);
+      expect(await prisma.channelPermission.count({ where: { channelId: channel.id } })).toBe(2);
+    });
+
+    it('a ban does not reveal who has an account', async () => {
+      const { owner, path, addMember } = await setup();
+      const [stranger, left] = [await join(), await addMember()];
+      const unknown = await owner.send('put', `${path}/bans/${randomUUID()}`, {}).expect(404);
+      const known = await owner.send('put', `${path}/bans/${idOf(stranger)}`, {}).expect(404);
+      expect(known.body).toEqual(unknown.body);
+      await left.send('post', `${path}/leave`).expect(204);
+      await owner.send('put', `${path}/bans/${idOf(left)}`, {}).expect(204);
+    });
+
+    it('used-up invitations do not count against the limit', async () => {
+      const { owner, id, path, invite } = await setup();
+      await prisma.invitation.createMany({
+        data: Array.from({ length: 100 }, () => ({
+          serverId: id,
+          code: randomUUID().replaceAll('-', '').slice(0, 12),
+          maxUses: 1,
+          useCount: 1,
+        })),
+      });
+      await invite();
+      await prisma.invitation.updateMany({ where: { serverId: id }, data: { useCount: 0 } });
+      expect(codeOf(await owner.send('post', `${path}/invitations`, {}).expect(409))).toBe(
+        'LIMIT_REACHED',
+      );
+    });
+
+    it('text the database cannot store is refused, not an error', async () => {
+      const { owner, path } = await setup();
+      await owner.send('patch', '/users/me/profile', { bio: 'a\u0000b' }).expect(400);
+      await owner.send('patch', '/users/me/profile', { bio: 'a\n\tb' }).expect(200);
+      await owner.send('get', `${path}/members?q=%00`).expect(400);
+    });
+
+    it('a kick and the deletion of the account do not block each other', async () => {
+      const { owner, path, addMember } = await setup();
+      for (let round = 0; round < 5; round++) {
+        const member = await addMember();
+        const [kick, deletion] = await Promise.all([
+          owner.send('delete', `${path}/members/${idOf(member)}`),
+          member.send('post', '/auth/delete-account', { currentPassword: PASSWORD }),
+        ]);
+        expect([204, 404]).toContain(kick.status);
+        expect(deletion.status).toBe(204);
+      }
     });
   });
 });

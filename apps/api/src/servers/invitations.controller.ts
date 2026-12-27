@@ -4,12 +4,13 @@ import {
   type Invitation,
   invitationCodeSchema,
   type invitationPreviewSchema,
+  idSchema,
 } from '@eclipse/shared';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { type Auth, CurrentAuth } from '../auth/auth.decorators.js';
 import { InvitationsService } from './invitations.service.js';
 
-const id = { schema: z.uuid() };
+const id = { schema: idSchema };
 const code = { schema: invitationCodeSchema };
 
 @Controller()

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { idSchema } from './ids.js';
 
 const RESERVED_USERNAMES = new Set([
   'admin',
@@ -26,7 +27,7 @@ export const usernameSchema = z
 
 /** The signed-in person's own account. */
 export const selfUserSchema = z.object({
-  id: z.uuid(),
+  id: idSchema,
   username: z.string(),
   email: z.string(),
   displayName: z.string(),

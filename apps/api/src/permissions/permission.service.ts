@@ -63,16 +63,16 @@ export class PermissionService {
       permissions: role.permissions.map(({ permission }) => permission),
     });
     const { ownerId } = member.server;
-    const isOwner = ownerId === userId;
+    const isOwner = ownerId === member.userId;
     const subject = {
-      userId,
+      userId: member.userId,
       isOwner,
       memberRole: grant(memberRole),
       roles: member.roles.map(({ role }) => grant(role)),
     };
     return {
-      userId,
-      serverId,
+      userId: member.userId,
+      serverId: member.serverId,
       ownerId,
       subject,
       permissions: serverPermissions(subject),
@@ -102,17 +102,7 @@ export class PermissionService {
     access: Access,
     db: Db = this.prisma,
   ): Promise<{ channel: Channel; permissions: Set<Permission> }[]> {
-    const all: StoredChannel[] = await db.channel.findMany({
-      where: { serverId: access.serverId },
-      include: { permissions: true },
-      orderBy: [{ position: 'asc' }, { id: 'asc' }],
-    });
-    const overridesOf = new Map(all.map(({ id, permissions }) => [id, permissions]));
-    const evaluated = all.map(({ permissions, ...channel }) => {
-      const layers: Override[][] = [permissions];
-      if (channel.parentId) layers.unshift(overridesOf.get(channel.parentId) ?? []);
-      return { channel, permissions: channelPermissions(access.subject, layers) };
-    });
+    const evaluated = await this.evaluateChannels(access, db);
     const parents = new Set(
       evaluated
         .filter(({ permissions }) => permissions.has('VIEW_CHANNEL'))
@@ -121,6 +111,53 @@ export class PermissionService {
     return evaluated.filter(
       ({ channel, permissions }) => permissions.has('VIEW_CHANNEL') || parents.has(channel.id),
     );
+  }
+
+  /**
+   * An override can be made, removed or handed on only by somebody who has that permission
+   * wherever it counts. For a category that includes the channels in it.
+   */
+  async requireGrantableIn(
+    access: Access,
+    overrides: { channelId: string; permission: Permission }[],
+    tx: Db,
+  ): Promise<void> {
+    if (overrides.length === 0 || access.permissions.has('ADMINISTRATOR')) return;
+    const channels = await this.evaluateChannels(access, tx);
+    for (const { channelId, permission } of overrides) {
+      for (const { channel, permissions } of channels) {
+        if (channel.id === channelId || channel.parentId === channelId) {
+          requireGrantable(access, [permission], permissions);
+        }
+      }
+    }
+  }
+
+  /** Every channel, also those the person cannot see. */
+  private async evaluateChannels(
+    access: Access,
+    db: Db,
+  ): Promise<{ channel: Channel; permissions: Set<Permission> }[]> {
+    const { userId, subject, permissions: held } = access;
+    const roleIds = [subject.memberRole, ...subject.roles].map(({ id }) => id);
+    const all: StoredChannel[] = await db.channel.findMany({
+      where: { serverId: access.serverId },
+      include: {
+        permissions: {
+          // No override applies to an administrator, and nobody needs those of others.
+          where: held.has('ADMINISTRATOR')
+            ? { id: { in: [] } }
+            : { OR: [{ roleId: { in: roleIds } }, { userId }] },
+        },
+      },
+      orderBy: [{ position: 'asc' }, { id: 'asc' }],
+    });
+    const overridesOf = new Map(all.map(({ id, permissions }) => [id, permissions]));
+    return all.map(({ permissions, ...channel }) => {
+      const layers: Override[][] = [permissions];
+      if (channel.parentId) layers.unshift(overridesOf.get(channel.parentId) ?? []);
+      return { channel, permissions: channelPermissions(subject, layers) };
+    });
   }
 
   /**

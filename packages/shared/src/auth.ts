@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { idSchema } from './ids.js';
 import { selfUserSchema, usernameSchema } from './users.js';
 
 export const emailSchema = z
@@ -57,7 +58,7 @@ export const verifyEmailSchema = credentialsSchema.extend({ code: emailCodeSchem
 
 export const deviceSchema = z.object({
   /** Sent when this device signed in before, so it is listed once. */
-  id: z.uuid().optional(),
+  id: idSchema.optional(),
   name: z.string().trim().min(1).max(100),
   platform: z.enum(['win32', 'darwin', 'linux']),
   appVersion: z.string().min(1).max(32),
@@ -72,7 +73,7 @@ export const tokensSchema = z.object({
   refreshToken: z.string(),
 });
 export const loginResultSchema = tokensSchema.extend({
-  deviceId: z.uuid(),
+  deviceId: idSchema,
   user: selfUserSchema,
 });
 export type LoginResult = z.infer<typeof loginResultSchema>;
@@ -89,7 +90,7 @@ export const confirmEmailChangeSchema = z.object({ code: emailCodeSchema });
 export const confirmPasswordSchema = z.object({ currentPassword: currentPasswordSchema });
 
 export const sessionInfoSchema = z.object({
-  id: z.uuid(),
+  id: idSchema,
   current: z.boolean(),
   deviceName: z.string(),
   platform: z.string(),

@@ -23,14 +23,16 @@ import {
   transferServerSchema,
   updateMemberSchema,
   updateServerSchema,
+  idSchema,
 } from '@eclipse/shared';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { type Auth, CurrentAuth } from '../auth/auth.decorators.js';
+import { ClientIp } from '../http/client-ip.js';
 import { MembersService } from './members.service.js';
 import { ServersService } from './servers.service.js';
 
 type Parsed<Schema extends z.ZodType> = z.output<Schema>;
-const id = { schema: z.uuid() };
+const id = { schema: idSchema };
 
 @Controller('servers')
 export class ServersController {
@@ -72,8 +74,9 @@ export class ServersController {
     @CurrentAuth() { userId }: Auth,
     @Param('serverId', id) serverId: string,
     @Body({ schema: confirmPasswordSchema }) body: Parsed<typeof confirmPasswordSchema>,
+    @ClientIp() ip: string,
   ): Promise<void> {
-    await this.servers.delete(userId, serverId, body.currentPassword);
+    await this.servers.delete(userId, serverId, body.currentPassword, ip);
   }
 
   @Post(':serverId/transfer')

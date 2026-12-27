@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  type changeMemberRolesSchema,
   type createRoleSchema,
   ErrorCode,
   type Permission,
@@ -157,6 +158,7 @@ export class RolesService {
       if (role.kind === 'MEMBER') throw forbidden('The role of all members cannot be deleted');
       // Deleting it takes its permissions away, like editing it does.
       requireGrantable(access, role.permissions);
+      await this.requireCarried(access, [roleId], tx);
       await tx.role.delete({ where: { id: roleId } });
       await this.record(access, 'ROLE_DELETED', { name: role.name }, tx);
     });
@@ -183,25 +185,37 @@ export class RolesService {
     });
   }
 
-  /** Replaces a member's roles. The one that everybody has is never listed. */
-  assign(userId: string, serverId: string, targetId: string, roleIds: string[]): Promise<void> {
+  /** Gives and takes roles. The one that everybody has is not among them. */
+  assign(
+    userId: string,
+    serverId: string,
+    targetId: string,
+    { add, remove }: z.output<typeof changeMemberRolesSchema>,
+  ): Promise<void> {
     return this.permissions.change(userId, serverId, async (tx, access) => {
       requirePermission(access, 'MANAGE_ROLES');
       const target = await this.permissions.forServer(targetId, serverId, tx);
-      if (targetId !== userId) requireOutranks(access, target.rank);
+      if (target.userId !== access.userId) requireOutranks(access, target.rank);
 
       const before = new Set(target.subject.roles.map(({ id }) => id));
-      const after = new Set(roleIds);
+      const after = before.union(new Set(add)).difference(new Set(remove));
       const roles = new Map((await this.list(serverId, tx)).map((role) => [role.id, role]));
-      for (const id of before.symmetricDifference(after)) {
+      for (const id of [...add, ...remove]) {
         const role = roles.get(id);
         if (!role || role.kind === 'MEMBER') throw new NotFoundException();
+      }
+      const changed = [...before.symmetricDifference(after)];
+      if (changed.length === 0) return;
+      for (const id of changed) {
+        const role = roles.get(id);
+        if (!role) throw new NotFoundException();
         requireOutranks(access, role.position);
         // Both ways: taking a right away needs it as much as giving it.
         requireGrantable(access, role.permissions);
       }
+      await this.requireCarried(access, changed, tx);
       await tx.memberRole.deleteMany({
-        where: { serverId, userId: targetId, roleId: { notIn: roleIds } },
+        where: { serverId, userId: targetId, roleId: { in: [...before.difference(after)] } },
       });
       await tx.memberRole.createMany({
         data: [...after.difference(before)].map((roleId) => ({
@@ -222,6 +236,16 @@ export class RolesService {
         tx,
       );
     });
+  }
+
+  /** A role also carries what channels allow and deny it, and that is handed on with it. */
+  private async requireCarried(access: Access, roleIds: string[], tx: Db): Promise<void> {
+    const carried = await tx.channelPermission.findMany({
+      where: { serverId: access.serverId, roleId: { in: roleIds } },
+      select: { channelId: true, permission: true },
+      distinct: ['channelId', 'permission'],
+    });
+    await this.permissions.requireGrantableIn(access, carried, tx);
   }
 
   private async findChangeable(access: Access, roleId: string, tx: Db): Promise<Role> {

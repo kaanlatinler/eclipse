@@ -55,14 +55,27 @@ export class MembersService {
     nickname: string | null,
   ): Promise<void> {
     return this.permissions.change(userId, serverId, async (tx, access) => {
-      if (targetId !== userId) {
+      const target = await this.permissions.forServer(targetId, serverId, tx);
+      const own = target.userId === access.userId;
+      if (!own) {
         requirePermission(access, 'MANAGE_MEMBERS');
-        requireOutranks(access, (await this.permissions.forServer(targetId, serverId, tx)).rank);
+        requireOutranks(access, target.rank);
       }
       await tx.serverMember.update({
         where: { serverId_userId: { serverId, userId: targetId } },
         data: { nickname },
       });
+      if (own) return;
+      await this.log.record(
+        {
+          serverId,
+          actorId: userId,
+          action: 'MEMBER_RENAMED',
+          targetUserId: targetId,
+          details: { nickname },
+        },
+        tx,
+      );
     });
   }
 
@@ -70,6 +83,10 @@ export class MembersService {
     return this.permissions.change(userId, serverId, async (tx, { subject }) => {
       if (subject.isOwner) throw forbidden('Transfer or delete the server first');
       await remove(serverId, userId, tx);
+      await this.log.record(
+        { serverId, actorId: userId, action: 'MEMBER_LEFT', targetUserId: userId },
+        tx,
+      );
     });
   }
 
@@ -85,7 +102,7 @@ export class MembersService {
     });
   }
 
-  /** Works on somebody who already left, too. */
+  /** Works on somebody who already left, too, but says nothing about people who were never here. */
   ban(userId: string, serverId: string, targetId: string, reason: string | null): Promise<void> {
     return this.permissions.change(userId, serverId, async (tx, access) => {
       requirePermission(access, 'BAN_MEMBERS');
@@ -94,7 +111,15 @@ export class MembersService {
         requireOutranks(access, (await this.permissions.forServer(targetId, serverId, tx)).rank);
         await remove(serverId, targetId, tx);
       } else if (
-        !(await tx.user.findUnique({ where: { id: targetId, status: { not: 'DELETED' } } }))
+        !(await tx.serverBan.findUnique({ where })) &&
+        !(await tx.moderationLog.findFirst({
+          where: {
+            serverId,
+            targetUserId: targetId,
+            action: { in: ['MEMBER_LEFT', 'MEMBER_KICKED', 'MEMBER_BANNED'] },
+            targetUser: { status: { not: 'DELETED' } },
+          },
+        }))
       ) {
         throw new NotFoundException();
       }
@@ -142,13 +167,17 @@ export class MembersService {
   }
 }
 
-/** Roles and personal overrides go with the membership, by cascade. */
+/**
+ * Roles go with the membership, by cascade. What channels deny this person stays, or leaving and
+ * coming back would lift it.
+ */
 async function remove(
   serverId: string,
   userId: string,
   tx: Prisma.TransactionClient,
 ): Promise<void> {
   await tx.serverMember.delete({ where: { serverId_userId: { serverId, userId } } });
+  await tx.channelPermission.deleteMany({ where: { serverId, userId, effect: 'ALLOW' } });
 }
 
 type Row = Prisma.ServerMemberGetPayload<{

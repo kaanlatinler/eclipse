@@ -46,13 +46,11 @@ export class InvitationsService {
   async list(userId: string, serverId: string): Promise<Invitation[]> {
     requirePermission(await this.permissions.forServer(userId, serverId), 'MANAGE_INVITATIONS');
     const rows = await this.prisma.invitation.findMany({
-      where: { serverId, ...active() },
+      where: { serverId, ...this.usable() },
       include: { createdBy: { select: { username: true } } },
       orderBy: { id: 'desc' },
     });
-    return rows
-      .filter(({ maxUses, useCount }) => maxUses === null || useCount < maxUses)
-      .map((row) => present(row, row.createdBy?.username ?? null));
+    return rows.map((row) => present(row, row.createdBy?.username ?? null));
   }
 
   create(
@@ -62,7 +60,7 @@ export class InvitationsService {
   ): Promise<Invitation> {
     return this.permissions.change(userId, serverId, async (tx, access) => {
       requirePermission(access, 'MANAGE_INVITATIONS');
-      if ((await tx.invitation.count({ where: { serverId, ...active() } })) >= MAX_ACTIVE) {
+      if ((await tx.invitation.count({ where: { serverId, ...this.usable() } })) >= MAX_ACTIVE) {
         throw new ApiError(
           HttpStatus.CONFLICT,
           ErrorCode.LIMIT_REACHED,
@@ -81,6 +79,15 @@ export class InvitationsService {
         },
         include: { createdBy: { select: { username: true } } },
       });
+      await this.log.record(
+        {
+          serverId,
+          actorId: userId,
+          action: 'INVITATION_CREATED',
+          details: { maxUses, expiresInHours },
+        },
+        tx,
+      );
       return present(row, row.createdBy?.username ?? null);
     });
   }
@@ -130,17 +137,25 @@ export class InvitationsService {
     return serverId;
   }
 
+  private usable() {
+    return {
+      revokedAt: null,
+      AND: [
+        { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+        { OR: [{ maxUses: null }, { useCount: { lt: this.prisma.invitation.fields.maxUses } }] },
+      ],
+    } satisfies Prisma.InvitationWhereInput;
+  }
+
   /** One answer for unknown, expired, used up, revoked and banned: none of it is their business. */
   private async findUsable(userId: string, code: string, db: Db): Promise<StoredInvitation> {
-    const invitation = await db.invitation.findUnique({ where: { code, ...active() } });
-    const usable =
-      invitation && (invitation.maxUses === null || invitation.useCount < invitation.maxUses);
+    const invitation = await db.invitation.findUnique({ where: { ...this.usable(), code } });
     const banned =
-      usable &&
+      invitation &&
       (await db.serverBan.findUnique({
         where: { serverId_userId: { serverId: invitation.serverId, userId } },
       }));
-    if (!usable || banned) {
+    if (!invitation || banned) {
       throw new ApiError(
         HttpStatus.NOT_FOUND,
         ErrorCode.INVITATION_INVALID,
@@ -149,10 +164,6 @@ export class InvitationsService {
     }
     return invitation;
   }
-}
-
-function active() {
-  return { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] };
 }
 
 function present(row: StoredInvitation, createdBy: string | null): Invitation {

@@ -7,6 +7,7 @@ import {
   type updateServerSchema,
 } from '@eclipse/shared';
 import type { z } from 'zod';
+import { AuditService } from '../audit/audit.service.js';
 import { lockActiveUser } from '../auth/lock-user.js';
 import { PasswordConfirmation } from '../auth/password-confirmation.js';
 import { ChannelsService } from '../channels/channels.service.js';
@@ -46,6 +47,7 @@ export class ServersService {
     private readonly passwords: PasswordConfirmation,
     private readonly throttle: ThrottleService,
     private readonly log: ModerationLogService,
+    private readonly audit: AuditService,
   ) {}
 
   /** In the order they were joined. */
@@ -94,12 +96,22 @@ export class ServersService {
     });
   }
 
-  async delete(userId: string, serverId: string, currentPassword: string): Promise<void> {
+  async delete(
+    userId: string,
+    serverId: string,
+    currentPassword: string,
+    ip: string,
+  ): Promise<void> {
     requireOwner(await this.permissions.forServer(userId, serverId));
     await this.passwords.confirm(userId, currentPassword);
     await this.permissions.change(userId, serverId, async (tx, access) => {
       requireOwner(access);
-      await tx.server.delete({ where: { id: serverId } });
+      const { name } = await tx.server.delete({ where: { id: serverId } });
+      // The server's own log is gone with it.
+      await this.audit.record(
+        { event: 'server.deleted', userId, ip, metadata: { serverId, name } },
+        tx,
+      );
     });
   }
 
