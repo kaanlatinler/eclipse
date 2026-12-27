@@ -475,6 +475,45 @@ describe('moderation', () => {
       expect(hears.news).not.toContain('reports:changed');
     });
 
+    it('stay hidden from whoever owned the server, also in the audit log', async () => {
+      const { owner, member, author, moderator, message, id, path } = await scene();
+      const other = await joinAdmin();
+      await setAdmin(owner, 'ADMIN');
+      await report(member, { type: 'SERVER', targetId: id }).expect(204);
+      await reportMessage(member, message, { to: 'PLATFORM' }).expect(204);
+      const about = `userId=${idOf(author)}`;
+      const seen = async (who: Person) => [
+        ...(await platformReports(who, 'type=SERVER')),
+        ...(await platformReports(who, about)),
+      ];
+      const snapshots = (await seen(other)).map(({ reporter }) => reporter.id);
+      expect(snapshots.filter((reporter) => reporter === idOf(member))).toHaveLength(2);
+      const fromMember = async () =>
+        (await seen(owner)).filter(({ reporter }) => reporter.id === idOf(member));
+      const body = { userId: idOf(moderator), currentPassword: PASSWORD };
+      await owner.send('post', `${path}/transfer`, body).expect(204);
+      expect(await fromMember()).toEqual([]);
+
+      const [entry] = await platformReports(other, about);
+      await other.send('post', `/admin/reports/${entry?.id ?? ''}/remove-message`).expect(204);
+      const answer = { status: 'RESOLVED' };
+      await other.send('post', `/admin/reports/${entry?.id ?? ''}/resolve`, answer).expect(204);
+      const log = async (who: Person) =>
+        auditLogSchema
+          .parse((await who.send('get', `/admin/audit-log?userId=${idOf(other)}`).expect(200)).body)
+          .items.map(({ event }) => event)
+          .filter((event) => event.startsWith('admin.'));
+      expect(await log(other)).toEqual(['admin.report_resolved', 'admin.message_removed']);
+      expect(await log(owner)).toEqual([]);
+
+      // The platform's own way to delete it: nothing is left that names the server.
+      const deletion = { currentPassword: PASSWORD };
+      await moderator.send('post', `${path}/delete`, deletion).expect(204);
+      await app.get(RemovalService).run();
+      expect(await prisma.server.findUnique({ where: { id } })).toBeNull();
+      expect(await fromMember()).toEqual([]);
+    });
+
     it('close all reports about one person together', async () => {
       const { owner, member, author } = await scene();
       const admin = await joinAdmin();

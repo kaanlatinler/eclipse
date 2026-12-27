@@ -619,6 +619,20 @@ describe('messaging', () => {
     await kaan.send('get', `${path}/search?q=a`).expect(400);
   });
 
+  it('runs two searches of one person at a time', async () => {
+    const { owner, kaan, room, path } = await setup();
+    await say(owner, room, 'eclipse');
+    const search = (who: Person) => who.send('get', `${path}/search?q=eclipse`);
+    await prisma.$transaction(async (tx) => {
+      for (const slot of [8, 9]) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${idOf(kaan)}, ${slot}::int))`;
+      }
+      await search(kaan).expect(429);
+      await search(owner).expect(200);
+    });
+    await search(kaan).expect(200);
+  });
+
   describe('files', () => {
     const declare = (who: Person, name: string, size: number) =>
       who.send('post', '/files', { name, size });

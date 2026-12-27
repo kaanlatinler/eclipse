@@ -571,6 +571,25 @@ describe('accounts', () => {
       expect(Number(blocked.headers['retry-after'])).toBeLessThanOrEqual(600);
     });
 
+    it('limits how much one person asks for at once, and nobody else', async () => {
+      const [kaan, other] = await Promise.all([person().join(), person().join()]);
+      const answers = await Promise.all(
+        Array.from({ length: 300 }, () => kaan.send('get', '/users/me')),
+      );
+      const counts = Map.groupBy(answers, ({ status }) => status);
+      expect([...counts.keys()].sort()).toEqual([200, 429]);
+      expect(counts.get(200)?.length).toBeGreaterThanOrEqual(200);
+      await other.send('get', '/users/me').expect(200);
+    });
+
+    it('refuses characters that no device or person has in a name', async () => {
+      const kaan = await person().join();
+      const device = { name: 'Lap\0top', platform: 'linux', appVersion: '1.0.0' };
+      await kaan.login({ device }).expect(400);
+      await kaan.login({ device: { ...device, name: 'Laptop', appVersion: '1\0' } }).expect(400);
+      await kaan.send('post', '/friend-requests', { username: 'mi\0ra' }).expect(400);
+    });
+
     it('limits password checks by a signed-in intruder', async () => {
       const kaan = await person().join();
       const guess = (currentPassword: string) =>

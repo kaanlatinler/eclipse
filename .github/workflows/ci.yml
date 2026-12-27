@@ -111,4 +111,5 @@ jobs:
           path: |
             apps/desktop/test-results
             ~/.eclipse-services/*.log
+          include-hidden-files: true
           retention-days: 7

@@ -95,13 +95,14 @@ export class HistoryService {
     return rows.map(present);
   }
 
-  async ofAccounts({
-    userId,
-    admin,
-    before,
-  }: z.output<typeof auditLogQuerySchema>): Promise<z.output<typeof auditLogSchema>> {
+  /** Without what became of reports about the reader. */
+  async ofAccounts(
+    readerId: string,
+    { userId, admin, before }: z.output<typeof auditLogQuerySchema>,
+  ): Promise<z.output<typeof auditLogSchema>> {
     const rows = await this.prisma.auditLog.findMany({
       where: {
+        NOT: { hiddenFrom: { has: readerId } },
         ...(userId && { userId }),
         ...(admin && { event: { startsWith: 'admin.' } }),
         ...(before && { id: { lt: before } }),

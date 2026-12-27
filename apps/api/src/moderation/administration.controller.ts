@@ -150,8 +150,9 @@ export class AdministrationController {
 
   @Get('audit-log')
   auditLog(
+    @CurrentAuth() { userId }: Auth,
     @Query({ schema: auditLogQuerySchema }) query: Parsed<typeof auditLogQuerySchema>,
   ): Promise<Parsed<typeof auditLogSchema>> {
-    return this.history.ofAccounts(query);
+    return this.history.ofAccounts(userId, query);
   }
 }

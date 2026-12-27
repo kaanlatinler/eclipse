@@ -12,6 +12,7 @@ import type { z } from 'zod';
 import { lockUser } from '../auth/lock-user.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { withTimeLimit } from '../database/time-limit.js';
 import { withoutUndefined } from '../database/without-undefined.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
@@ -34,6 +35,8 @@ const MAX_FRIENDS = 1_000;
 const MAX_REQUESTS = 100;
 const MAX_BLOCKED = 1_000;
 const MAX_FOUND = 20;
+/** One letter can be the beginning of very many names. */
+const SEARCH_MS = 1_000;
 
 type Db = Prisma.TransactionClient;
 
@@ -264,7 +267,10 @@ export class FriendsService {
     const start = `${q.toLowerCase().replaceAll(/[\\%_]/g, '\\$&')}%`;
     const blocked = await this.policy.blockedBy(userId);
     const friendsAndPartners = [...(await this.policy.contactsOf(userId))];
-    const found = await this.prisma.$queryRaw<{ id: string }[]>`
+    const found = await withTimeLimit(
+      this.prisma,
+      SEARCH_MS,
+      (tx) => tx.$queryRaw<{ id: string }[]>`
       SELECT u."id" FROM "users" AS u
       WHERE u."status" = 'ACTIVE' AND u."id" <> ${userId}::uuid
         -- Apart, so that each can use its index.
@@ -281,7 +287,15 @@ export class FriendsService {
           )
         )
         AND NOT u."id" = ANY(${blocked}::uuid[])
-      ORDER BY u."username" LIMIT ${MAX_FOUND}`;
+      ORDER BY u."username" LIMIT ${MAX_FOUND}`,
+    );
+    if (!found) {
+      throw new ApiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        ErrorCode.LIMIT_REACHED,
+        'That search took too long. Write more of the name.',
+      );
+    }
     const people = await this.prisma.user.findMany({
       where: { id: { in: found.map(({ id }) => id) } },
       select: PERSON,

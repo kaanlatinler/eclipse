@@ -7,6 +7,7 @@ import {
 } from '@eclipse/shared';
 import type { z } from 'zod';
 import { PrismaService } from '../database/prisma.service.js';
+import { withTimeLimit } from '../database/time-limit.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { forbidden, PermissionService } from '../permissions/permission.service.js';
@@ -221,28 +222,37 @@ export class ReadingService {
           SELECT "messageId" FROM "direct_messages"
           WHERE "conversationId" = ANY(${placeIds}::uuid[])
         )`;
-    const found = await this.prisma
-      .$transaction(async (tx) => {
-        const [query] = await tx.$queryRaw<{ searched: string }[]>`
+    const found = await withTimeLimit(this.prisma, SEARCH_MS, async (tx) => {
+      const [free] = await tx.$queryRaw<{ slot: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(hashtextextended(${viewerId}, 8))
+          OR pg_try_advisory_xact_lock(hashtextextended(${viewerId}, 9)) AS "slot"`;
+      if (!free?.slot) {
+        throw new ApiError(
+          HttpStatus.TOO_MANY_REQUESTS,
+          ErrorCode.RATE_LIMITED,
+          'Your last searches are still running. Try again in a moment.',
+          undefined,
+          1,
+        );
+      }
+      const [query] = await tx.$queryRaw<{ searched: string }[]>`
         SELECT querytree(websearch_to_tsquery('simple', ${q})) AS "searched"`;
-        // Nothing but excluded words would match, and read, almost every message.
-        if (!query?.searched || query.searched === 'T') return [];
-        await tx.$executeRaw`SELECT set_config('statement_timeout', ${String(SEARCH_MS)}, true)`;
-        return tx.$queryRaw<{ id: string }[]>`
+      // Nothing but excluded words would match, and read, almost every message.
+      if (!query?.searched || query.searched === 'T') return [];
+      return tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "messages"
         WHERE to_tsvector('simple', "content") @@ websearch_to_tsquery('simple', ${q})
           AND ${within} AND "deletedAt" IS NULL
           AND (${before ?? null}::uuid IS NULL OR "id" < ${before ?? null}::uuid)
         ORDER BY "id" DESC LIMIT ${SEARCH_PAGE + 1}`;
-      })
-      .catch((error: unknown) => {
-        if (!isTimeout(error)) throw error;
-        throw new ApiError(
-          HttpStatus.UNPROCESSABLE_ENTITY,
-          ErrorCode.LIMIT_REACHED,
-          'That search took too long. Try rarer words.',
-        );
-      });
+    });
+    if (!found) {
+      throw new ApiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        ErrorCode.LIMIT_REACHED,
+        'That search took too long. Try rarer words.',
+      );
+    }
     const ids = found.slice(0, SEARCH_PAGE).map(({ id }) => id);
     const items = await this.reader.read(
       { id: { in: ids } },
@@ -259,10 +269,3 @@ function firstIdAt(time: Date): string {
 }
 
 /** Postgres ended the query because of `statement_timeout`. */
-function isTimeout(error: unknown): boolean {
-  return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2010' &&
-    JSON.stringify(error.meta).includes('57014')
-  );
-}

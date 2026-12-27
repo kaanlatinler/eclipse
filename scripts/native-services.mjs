@@ -19,13 +19,22 @@ const home = join(homedir(), '.eclipse-services');
 const windows = process.platform === 'win32';
 if (!windows && process.platform !== 'darwin') throw new Error('Use pnpm services:up on Linux');
 const system = `${windows ? 'windows' : 'darwin'}-${process.arch}`;
-const POSTGRES = '18.7.0-beta.19';
 
 loadEnvFile(join(root, '.env'));
 const { env } = process;
 
 /** Same versions as in compose.dev.yml. The checksums make sure that nobody exchanged them. */
 const DOWNLOADS = {
+  postgres: {
+    'windows-x64': [
+      'https://registry.npmjs.org/@embedded-postgres/windows-x64/-/windows-x64-18.7.0-beta.19.tgz',
+      '1a7d083431a33e7a46122f518f5cae9888604bbb4c009ace914bb92ca214e0dc',
+    ],
+    'darwin-arm64': [
+      'https://registry.npmjs.org/@embedded-postgres/darwin-arm64/-/darwin-arm64-18.7.0-beta.19.tgz',
+      'e8ac62b2cf2c5aeb3d4da81e77a12cd92683312987c535ccd367992bda3a806a',
+    ],
+  },
   weed: {
     'windows-x64': [
       'https://github.com/seaweedfs/seaweedfs/releases/download/4.59/windows_amd64.zip',
@@ -57,7 +66,7 @@ const DOWNLOADS = {
 const run = (file, args, options = {}) =>
   execFileSync(file, args, { stdio: 'inherit', ...options });
 
-/** Returns the path of the program. */
+/** Returns the folder with what was in it. */
 async function download(name) {
   const found = DOWNLOADS[name][system];
   if (!found) throw new Error(`${name} is not set up for ${system}`);
@@ -78,8 +87,10 @@ async function download(name) {
     '-C',
     folder,
   ]);
-  return join(folder, windows ? `${name}.exe` : name);
+  return folder;
 }
+
+const downloadProgram = async (name) => join(await download(name), windows ? `${name}.exe` : name);
 
 function start(name, file, args, more = {}) {
   const log = openSync(join(home, `${name}.log`), 'a');
@@ -116,16 +127,12 @@ const listens = (port) =>
   });
 
 async function startPostgres() {
-  const name = `@embedded-postgres/${system}`;
-  // Checked by npm against the registry's checksum.
-  const install = ['install', '--no-save', '--ignore-scripts', '--prefix', home];
-  run('npm', [...install, `${name}@${POSTGRES}`], { shell: windows });
-  const native = join(home, 'node_modules', name, 'native');
+  const native = join(await download('postgres'), 'package', 'native');
   if (!windows) {
     const bin = join(native, 'bin');
     for (const file of await readdir(bin)) await chmod(join(bin, file), 0o755);
   }
-  const data = join(home, 'postgres');
+  const data = join(home, 'postgres-data');
   const password = join(home, 'postgres-password');
   writeFileSync(password, env.POSTGRES_PASSWORD, { mode: 0o600 });
   const program = (file) => join(native, 'bin', windows ? `${file}.exe` : file);
@@ -170,7 +177,7 @@ async function startRedis() {
   ];
   if (windows) {
     // The Redis for Windows. Its installer starts a service without a password.
-    run('choco', ['install', 'memurai-developer', '--yes', '--no-progress']);
+    run('choco', ['install', 'memurai-developer', '--version=4.1.8', '--yes', '--no-progress']);
     run('powershell', ['-Command', 'Stop-Service Memurai']);
     start('redis', join(env.ProgramFiles, 'Memurai', 'memurai.exe'), args);
   } else {
@@ -185,7 +192,7 @@ async function startStorage() {
   await mkdir(data, { recursive: true });
   start(
     'storage',
-    await download('weed'),
+    await downloadProgram('weed'),
     [
       'server',
       `-dir=${data}`,
@@ -193,6 +200,8 @@ async function startStorage() {
       '-ip.bind=127.0.0.1',
       '-s3',
       '-master.volumeSizeLimitMB=256',
+      // As many as fit on the disk, like the container does. Each bucket takes several.
+      '-volume.max=0',
     ],
     { AWS_ACCESS_KEY_ID: env.S3_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY: env.S3_SECRET_ACCESS_KEY },
   );
@@ -204,7 +213,7 @@ async function startStorage() {
 
 async function startLiveKit() {
   if (!windows) run('brew', ['install', '--quiet', 'livekit']);
-  const program = windows ? await download('livekit-server') : 'livekit-server';
+  const program = windows ? await downloadProgram('livekit-server') : 'livekit-server';
   const config = join(home, 'livekit.yaml');
   const dev = readFileSync(join(root, 'infra/livekit/livekit.dev.yaml'), 'utf8');
   writeFileSync(config, dev.replace('host.docker.internal', '127.0.0.1'));
@@ -215,7 +224,7 @@ async function startLiveKit() {
 }
 
 async function startMail() {
-  start('mail', await download('mailpit'), [
+  start('mail', await downloadProgram('mailpit'), [
     '--smtp',
     '127.0.0.1:1025',
     '--listen',

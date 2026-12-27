@@ -156,6 +156,17 @@ describe('pictures', () => {
     expect(await urls(kaan, icon)).toEqual({});
   });
 
+  it('takes the icon of a deleted server out of storage at once', async () => {
+    const { owner, id } = await createServer(app);
+    const icon = await upload(owner, 'SERVER_ICON');
+    await owner.send('put', `/servers/${id}/icon`, { fileId: icon }).expect(200);
+    const url = (await urls(owner, icon))[icon] ?? '';
+    expect((await fetch(url)).status).toBe(200);
+    const body = { currentPassword: PASSWORD };
+    await owner.send('post', `/servers/${id}/delete`, body).expect(204);
+    expect((await fetch(url)).status).toBe(404);
+  });
+
   it('keeps a new picture even if storage cannot delete the old one', async () => {
     const kaan = await join();
     const [first, second] = [await upload(kaan, 'AVATAR'), await upload(kaan, 'AVATAR')];

@@ -125,6 +125,16 @@ describe('voice channels', () => {
     return { ...server, channel, voice: `/channels/${channel.id}/voice` };
   }
 
+  it('tells what it found even if the instance stops meanwhile', async () => {
+    const { owner, id, addMember, voice, channel } = await voiceServer();
+    const news = await listen(await addMember());
+    const other = await createTestApp();
+    await enter(owner, voice);
+    await other.get(RoomsService).serverChanged(id);
+    await other.close();
+    expect((await news.next('voice:changed')).channelId).toBe(channel.id);
+  });
+
   it('connects people, carries their sound and tells the others who is there', async () => {
     const { owner, id, addMember, voice, channel } = await voiceServer();
     const [ada, ben, watcher] = [owner, await addMember(), await addMember()];

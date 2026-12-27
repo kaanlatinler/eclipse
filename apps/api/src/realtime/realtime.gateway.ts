@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  type OnApplicationShutdown,
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
@@ -68,7 +69,9 @@ const serverSignal = z.object({
  * sent there. Each instance looks after its own sockets, and Redis connects the instances.
  */
 @Injectable()
-export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnModuleDestroy {
+export class RealtimeGateway
+  implements RealtimeConnections, OnModuleInit, OnApplicationShutdown, OnModuleDestroy
+{
   private readonly logger = new Logger(RealtimeGateway.name);
   private readonly turns = new Turns();
   private readonly io: Server;
@@ -160,6 +163,10 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
     clearTimeout(this.restart);
     // Otherwise people would seem to be there until their connections expire.
     await Promise.all(this.departures);
+  }
+
+  /** Last, because others still finish what they were telling people on other instances. */
+  onApplicationShutdown(): void {
     this.subscriber?.disconnect();
     this.sender?.disconnect();
   }
