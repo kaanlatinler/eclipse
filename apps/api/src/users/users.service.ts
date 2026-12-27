@@ -1,9 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { ErrorCode, type SelfUser } from '@eclipse/shared';
+import { ErrorCode, type SelfUser, type updateProfileSchema } from '@eclipse/shared';
+import type { z } from 'zod';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
+import { withoutUndefined } from '../database/without-undefined.js';
+
+const PROFILE = { displayName: true, bio: true, accentColor: true, customStatus: true } as const;
 
 @Injectable()
 export class UsersService {
@@ -18,7 +22,7 @@ export class UsersService {
         email: true,
         platformRole: true,
         createdAt: true,
-        profile: { select: { displayName: true } },
+        profile: { select: PROFILE },
       },
     });
     if (!user.email || !user.profile) throw new Error(`User ${userId} is incomplete`);
@@ -26,10 +30,18 @@ export class UsersService {
       id: user.id,
       username: user.username,
       email: user.email,
-      displayName: user.profile.displayName,
+      ...user.profile,
       platformRole: user.platformRole,
       createdAt: user.createdAt.toISOString(),
     };
+  }
+
+  async updateProfile(
+    userId: string,
+    changes: z.output<typeof updateProfileSchema>,
+  ): Promise<SelfUser> {
+    await this.prisma.userProfile.update({ where: { userId }, data: withoutUndefined(changes) });
+    return this.getSelf(userId);
   }
 
   /**

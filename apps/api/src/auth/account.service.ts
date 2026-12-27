@@ -11,6 +11,7 @@ import type { Auth } from './auth.decorators.js';
 import { EmailCodeService } from './email-code.service.js';
 import { lockEmail, lockUser } from './lock-user.js';
 import { mails } from './mails.js';
+import { PasswordConfirmation, wrongPassword } from './password-confirmation.js';
 import { PasswordHasher } from './password-hasher.js';
 import { isUniqueViolation } from './registration.service.js';
 import { SessionService } from './session.service.js';
@@ -22,6 +23,7 @@ export class AccountService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly throttle: ThrottleService,
+    private readonly passwords: PasswordConfirmation,
     private readonly hasher: PasswordHasher,
     private readonly codes: EmailCodeService,
     private readonly sessions: SessionService,
@@ -66,7 +68,7 @@ export class AccountService {
     newPassword: string,
     ip: string,
   ): Promise<void> {
-    const proof = await this.provePassword(auth, currentPassword);
+    const proof = await this.passwords.confirm(auth.userId, currentPassword);
     const passwordHash = await this.hasher.hash(newPassword);
     const email = await this.withProof(auth, proof, async (tx, user) => {
       await tx.user.update({ where: { id: auth.userId }, data: { passwordHash } });
@@ -88,7 +90,7 @@ export class AccountService {
     await this.throttle.attempt(...throttleFor.mail(newEmail, ip));
     const message = await this.withProof(
       auth,
-      await this.provePassword(auth, currentPassword),
+      await this.passwords.confirm(auth.userId, currentPassword),
       async (tx) => {
         await this.audit.record({ event: 'email.change_requested', userId: auth.userId, ip }, tx);
         const code = await this.codes.issue(auth.userId, 'CHANGE_EMAIL', tx, newEmail);
@@ -131,18 +133,26 @@ export class AccountService {
 
   /** Signing in again brings the account back. */
   async deactivate(auth: Auth, currentPassword: string, ip: string): Promise<void> {
-    await this.withProof(auth, await this.provePassword(auth, currentPassword), async (tx) => {
-      await tx.user.update({ where: { id: auth.userId }, data: { status: 'DEACTIVATED' } });
-      await this.sessions.revoke({ userId: auth.userId }, 'account_closed', tx);
-      await this.audit.record({ event: 'account.deactivated', userId: auth.userId, ip }, tx);
-    });
+    await this.withProof(
+      auth,
+      await this.passwords.confirm(auth.userId, currentPassword),
+      async (tx) => {
+        await tx.user.update({ where: { id: auth.userId }, data: { status: 'DEACTIVATED' } });
+        await this.sessions.revoke({ userId: auth.userId }, 'account_closed', tx);
+        await this.audit.record({ event: 'account.deactivated', userId: auth.userId, ip }, tx);
+      },
+    );
   }
 
   async delete(auth: Auth, currentPassword: string, ip: string): Promise<void> {
-    await this.withProof(auth, await this.provePassword(auth, currentPassword), async (tx) => {
-      await this.users.erase(auth.userId, tx);
-      await this.audit.record({ event: 'account.deleted', userId: auth.userId, ip }, tx);
-    });
+    await this.withProof(
+      auth,
+      await this.passwords.confirm(auth.userId, currentPassword),
+      async (tx) => {
+        await this.users.erase(auth.userId, tx);
+        await this.audit.record({ event: 'account.deleted', userId: auth.userId, ip }, tx);
+      },
+    );
   }
 
   private revokeOthers(
@@ -151,16 +161,6 @@ export class AccountService {
     tx: Prisma.TransactionClient,
   ): Promise<number> {
     return this.sessions.revoke({ userId: auth.userId, id: { not: auth.sessionId } }, reason, tx);
-  }
-
-  /** Returns the hash that the password matched. */
-  private async provePassword({ userId }: Auth, password: string): Promise<string | null> {
-    const key = throttleFor.confirmPassword(userId);
-    await this.throttle.attempt(key);
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    if (!(await this.hasher.verify(user.passwordHash, password))) throw wrongPassword();
-    await this.throttle.clear(key);
-    return user.passwordHash;
   }
 
   /** Runs `change` with the user's row locked, if the proven password is still the current one. */
@@ -175,13 +175,4 @@ export class AccountService {
       return change(tx, { email });
     });
   }
-}
-
-function wrongPassword(): ApiError {
-  return new ApiError(
-    HttpStatus.FORBIDDEN,
-    ErrorCode.WRONG_PASSWORD,
-    'That is not your current password',
-    { currentPassword: ['That is not your current password'] },
-  );
 }

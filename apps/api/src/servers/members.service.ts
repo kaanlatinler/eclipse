@@ -1,0 +1,171 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import type { banListSchema, Member, memberPageSchema, memberQuerySchema } from '@eclipse/shared';
+import type { z } from 'zod';
+import { PrismaService } from '../database/prisma.service.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import { ModerationLogService } from '../moderation/moderation-log.service.js';
+import {
+  forbidden,
+  PermissionService,
+  requireOutranks,
+  requirePermission,
+} from '../permissions/permission.service.js';
+
+@Injectable()
+export class MembersService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly permissions: PermissionService,
+    private readonly log: ModerationLogService,
+  ) {}
+
+  async list(
+    userId: string,
+    serverId: string,
+    { q, after, limit }: z.output<typeof memberQuerySchema>,
+  ): Promise<z.output<typeof memberPageSchema>> {
+    await this.permissions.forServer(userId, serverId);
+    // Prisma passes LIKE wildcards through.
+    const startsWith = q?.replaceAll(/[\\%_]/g, '\\$&');
+    const match = { startsWith: startsWith ?? '', mode: 'insensitive' as const };
+    const rows = await this.prisma.serverMember.findMany({
+      where: {
+        serverId,
+        ...(after && { userId: { gt: after } }),
+        ...(startsWith && {
+          OR: [
+            { nickname: match },
+            { user: { username: match } },
+            { user: { profile: { displayName: match } } },
+          ],
+        }),
+      },
+      include: { roles: true, user: { select: { username: true, profile: true } } },
+      orderBy: { userId: 'asc' },
+      take: limit + 1,
+    });
+    const items = rows.slice(0, limit).map(present);
+    return { items, nextCursor: rows.length > limit ? (items.at(-1)?.userId ?? null) : null };
+  }
+
+  rename(
+    userId: string,
+    serverId: string,
+    targetId: string,
+    nickname: string | null,
+  ): Promise<void> {
+    return this.permissions.change(userId, serverId, async (tx, access) => {
+      if (targetId !== userId) {
+        requirePermission(access, 'MANAGE_MEMBERS');
+        requireOutranks(access, (await this.permissions.forServer(targetId, serverId, tx)).rank);
+      }
+      await tx.serverMember.update({
+        where: { serverId_userId: { serverId, userId: targetId } },
+        data: { nickname },
+      });
+    });
+  }
+
+  leave(userId: string, serverId: string): Promise<void> {
+    return this.permissions.change(userId, serverId, async (tx, { subject }) => {
+      if (subject.isOwner) throw forbidden('Transfer or delete the server first');
+      await remove(serverId, userId, tx);
+    });
+  }
+
+  kick(userId: string, serverId: string, targetId: string): Promise<void> {
+    return this.permissions.change(userId, serverId, async (tx, access) => {
+      requirePermission(access, 'KICK_MEMBERS');
+      requireOutranks(access, (await this.permissions.forServer(targetId, serverId, tx)).rank);
+      await remove(serverId, targetId, tx);
+      await this.log.record(
+        { serverId, actorId: userId, action: 'MEMBER_KICKED', targetUserId: targetId },
+        tx,
+      );
+    });
+  }
+
+  /** Works on somebody who already left, too. */
+  ban(userId: string, serverId: string, targetId: string, reason: string | null): Promise<void> {
+    return this.permissions.change(userId, serverId, async (tx, access) => {
+      requirePermission(access, 'BAN_MEMBERS');
+      const where = { serverId_userId: { serverId, userId: targetId } };
+      if (await tx.serverMember.findUnique({ where })) {
+        requireOutranks(access, (await this.permissions.forServer(targetId, serverId, tx)).rank);
+        await remove(serverId, targetId, tx);
+      } else if (
+        !(await tx.user.findUnique({ where: { id: targetId, status: { not: 'DELETED' } } }))
+      ) {
+        throw new NotFoundException();
+      }
+      await tx.serverBan.upsert({
+        where,
+        create: { serverId, userId: targetId, bannedById: userId, reason },
+        update: { bannedById: userId, reason },
+      });
+      await this.log.record(
+        { serverId, actorId: userId, action: 'MEMBER_BANNED', targetUserId: targetId, reason },
+        tx,
+      );
+    });
+  }
+
+  unban(userId: string, serverId: string, targetId: string): Promise<void> {
+    return this.permissions.change(userId, serverId, async (tx, access) => {
+      requirePermission(access, 'BAN_MEMBERS');
+      const { count } = await tx.serverBan.deleteMany({ where: { serverId, userId: targetId } });
+      if (count === 0) throw new NotFoundException();
+      await this.log.record(
+        { serverId, actorId: userId, action: 'MEMBER_UNBANNED', targetUserId: targetId },
+        tx,
+      );
+    });
+  }
+
+  async listBans(userId: string, serverId: string): Promise<z.output<typeof banListSchema>> {
+    requirePermission(await this.permissions.forServer(userId, serverId), 'BAN_MEMBERS');
+    const bans = await this.prisma.serverBan.findMany({
+      where: { serverId },
+      include: { user: { select: { username: true, profile: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+    return {
+      bans: bans.map((ban) => ({
+        userId: ban.userId,
+        username: ban.user.username,
+        displayName: ban.user.profile?.displayName ?? ban.user.username,
+        reason: ban.reason,
+        createdAt: ban.createdAt.toISOString(),
+      })),
+    };
+  }
+}
+
+/** Roles and personal overrides go with the membership, by cascade. */
+async function remove(
+  serverId: string,
+  userId: string,
+  tx: Prisma.TransactionClient,
+): Promise<void> {
+  await tx.serverMember.delete({ where: { serverId_userId: { serverId, userId } } });
+}
+
+type Row = Prisma.ServerMemberGetPayload<{
+  include: { roles: true; user: { select: { username: true; profile: true } } };
+}>;
+
+function present({ userId, nickname, joinedAt, roles, user }: Row): Member {
+  const { username, profile } = user;
+  return {
+    userId,
+    username,
+    displayName: profile?.displayName ?? username,
+    nickname,
+    bio: profile?.bio ?? null,
+    accentColor: profile?.accentColor ?? null,
+    customStatus: profile?.customStatus ?? null,
+    roleIds: roles.map(({ roleId }) => roleId),
+    joinedAt: joinedAt.toISOString(),
+  };
+}

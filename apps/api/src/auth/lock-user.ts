@@ -16,3 +16,14 @@ export async function lockUser(
     select: { email: true, passwordHash: true, status: true },
   });
 }
+
+/**
+ * For whatever makes somebody a member or an owner. Without it, an account could be deleted
+ * at the same moment and leave a server that belongs to nobody. False if it is not active.
+ */
+export async function lockActiveUser(
+  userId: string,
+  tx: Prisma.TransactionClient,
+): Promise<boolean> {
+  return (await lockUser(userId, tx)).status === 'ACTIVE';
+}

@@ -103,6 +103,27 @@ export function channelPermissions(
   return granted;
 }
 
+/**
+ * Folds a category's overrides into a channel that leaves it, so that nobody gains anything by
+ * the move. Two layers do not always fit in one. Where they do not, the result is stricter.
+ */
+export function foldOverrides(
+  category: readonly Override[],
+  channel: readonly Override[],
+): Override[] {
+  const key = ({ roleId, userId, permission }: Override) =>
+    `${roleId ?? ''} ${userId ?? ''} ${permission}`;
+  const own = new Set(channel.map(key));
+  const denied = new Set(
+    channel.filter(({ effect }) => effect === 'DENY').map(({ permission }) => permission),
+  );
+  const inherited = category.filter(
+    (override) =>
+      !own.has(key(override)) && (override.effect === 'DENY' || !denied.has(override.permission)),
+  );
+  return [...channel, ...inherited];
+}
+
 function isChannelPermission(name: Permission): boolean {
   return (CHANNEL_PERMISSIONS as readonly Permission[]).includes(name);
 }
