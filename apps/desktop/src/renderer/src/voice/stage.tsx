@@ -199,7 +199,7 @@ function TileView({
     !isScreen && (deafened ? 'not listening' : muted && 'muted'),
   ].filter(Boolean);
   return (
-    <li className={cn('relative min-h-0 min-w-0', !large && 'aspect-video max-h-full w-full')}>
+    <li className={cn('relative min-h-0 min-w-0', large ? 'h-full' : 'size-full min-w-40')}>
       <button
         type="button"
         aria-label={[label, ...states].join(', ')}

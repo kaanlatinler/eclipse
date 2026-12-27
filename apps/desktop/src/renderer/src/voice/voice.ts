@@ -139,7 +139,7 @@ async function connect(
       onEnd: (reason) => {
         if (current !== turn) return;
         session = null;
-        if (reason === 'LOST') again(current, place, 0);
+        if (reason === 'LOST') again(current, place, 0, useVoice.getState().view.camera);
         else {
           const call = place.serverId === null && reason === 'CLOSED';
           end(call ? 'The call has ended.' : `You’re no longer in ${place.name}.`);
@@ -157,7 +157,7 @@ async function connect(
       return;
     }
     console.warn('No voice connection:', error);
-    again(current, place, attempt);
+    again(current, place, attempt, camera);
     return;
   }
   // `turn` may have moved on while it connected.
@@ -174,14 +174,14 @@ async function callGoesOn(conversationId: string): Promise<boolean> {
   return calls.some((call) => call.conversationId === conversationId);
 }
 
-function again(current: number, place: VoicePlace, attempt: number): void {
+function again(current: number, place: VoicePlace, attempt: number, camera: boolean): void {
   const wait = RETRIES_MS[attempt];
   if (wait === undefined) {
     end(`Eclipse could not connect you to ${place.name}. Check your connection and try again.`);
     return;
   }
   useVoice.setState({ status: 'RECONNECTING', view: NOTHING });
-  retry = setTimeout(() => void connect(current, place, attempt + 1, false), wait);
+  retry = setTimeout(() => void connect(current, place, attempt + 1, camera), wait);
 }
 
 /** Tells the others what changed. They see the camera and screen sooner that way, too. */
