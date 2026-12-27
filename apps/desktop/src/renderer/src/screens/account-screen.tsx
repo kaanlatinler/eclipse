@@ -12,6 +12,7 @@ import {
   sessionListSchema,
   updateProfileSchema,
 } from '@eclipse/shared';
+import type { AppInfo } from '../../../shared/ipc.js';
 import { Laptop, LogOut } from 'lucide-react';
 import { z } from 'zod';
 import { Button } from '../components/button.js';
@@ -21,6 +22,7 @@ import { Form } from '../components/form.js';
 import { Section } from '../components/section.js';
 import { api, setSelf, updateSelf } from '../lib/api.js';
 import { useForm } from '../lib/use-form.js';
+import { DesktopSection } from './desktop-section.js';
 import { Preferences } from '../social/preferences.js';
 import { CodeField } from './auth-screen.js';
 
@@ -28,10 +30,10 @@ const post = (path: string, body: object) => api({ method: 'POST', path, body })
 
 interface AccountScreenProps {
   self: SelfUser;
-  staysSignedIn: boolean;
+  info: AppInfo;
 }
 
-export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
+export function AccountScreen({ self, info }: AccountScreenProps) {
   const signOut = useMutation({
     mutationFn: () => window.eclipse.signOut(),
     onSettled: () => {
@@ -57,7 +59,7 @@ export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
             Sign out
           </Button>
         </header>
-        {!staysSignedIn && (
+        {!info.staysSignedIn && (
           <p className="bg-raised mt-6 rounded-lg px-4 py-3">
             This computer has no keyring, so Eclipse can’t save your session safely. You’ll sign in
             again each time you start it.
@@ -67,6 +69,7 @@ export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
           <Profile self={self} />
         </Section>
         <Preferences />
+        <DesktopSection info={info} />
         <Section title="Email">
           <ChangeEmail />
         </Section>

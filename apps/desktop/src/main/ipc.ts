@@ -2,8 +2,10 @@ import { app, ipcMain, powerMonitor, type WebContents } from 'electron';
 import { credentialsSchema } from '@eclipse/shared';
 import { z } from 'zod';
 import { type EclipseBridge, IpcChannel } from '../shared/ipc.js';
+import { changeDesktopSettingsSchema } from '../shared/desktop.js';
 import type { Auth } from './auth.js';
 import { API_URL, STORAGE_URL } from './config.js';
+import type { Desktop } from './desktop.js';
 import { chooseScreen, listScreens } from './media.js';
 import { closeNotifications, showNotification } from './notifications.js';
 import { isTrustedSender } from './security.js';
@@ -19,11 +21,12 @@ const notificationSchema = z.strictObject({
 
 export interface IpcOptions {
   auth: Auth;
+  desktop: Desktop;
   staysSignedIn: () => Promise<boolean>;
   devUrl: string | undefined;
 }
 
-export function registerIpc({ auth, staysSignedIn, devUrl }: IpcOptions): void {
+export function registerIpc({ auth, desktop, staysSignedIn, devUrl }: IpcOptions): void {
   /** Answers only the app's own interface, and only with arguments that match the schema. */
   function handle<Name extends keyof typeof IpcChannel, Args extends z.ZodTuple>(
     name: Name,
@@ -60,6 +63,15 @@ export function registerIpc({ auth, staysSignedIn, devUrl }: IpcOptions): void {
     showNotification(notification, sender);
     return Promise.resolve();
   });
+  handle('getDesktopSettings', z.tuple([]), () => Promise.resolve(desktop.settings));
+  handle('changeDesktopSettings', z.tuple([changeDesktopSettingsSchema]), (change) =>
+    Promise.resolve(desktop.change(change)),
+  );
+  handle('setUnread', z.tuple([z.int().min(0).max(100_000)]), (count) => {
+    desktop.setUnread(count);
+    return Promise.resolve();
+  });
+  handle('takeInvitation', z.tuple([]), () => Promise.resolve(desktop.takeInvitation()));
   handle('listScreens', z.tuple([]), () => listScreens());
   handle('chooseScreen', z.tuple([z.string().max(200)]), (id) => Promise.resolve(chooseScreen(id)));
   // Asks where to save, like every download.

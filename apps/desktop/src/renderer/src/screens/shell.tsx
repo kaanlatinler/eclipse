@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import type { SelfUser, UnreadPlace } from '@eclipse/shared';
+import type { AppInfo } from '../../../shared/ipc.js';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Avatar } from '../components/avatar.js';
 import { Badge } from '../components/badge.js';
@@ -9,7 +10,7 @@ import { cn } from '../lib/cn.js';
 import { startLive, useLive } from '../lib/live.js';
 import { go, useNavigation } from '../lib/navigation.js';
 import { unreadQuery } from '../messages/queries.js';
-import { AddServer, NoServers } from '../servers/add-server.js';
+import { AddServer, LinkedInvitation, NoServers } from '../servers/add-server.js';
 import { serversQuery } from '../servers/queries.js';
 import { ServerScreen } from '../servers/server-screen.js';
 import { HomeScreen } from '../social/home-screen.js';
@@ -27,11 +28,11 @@ import { AccountScreen } from './account-screen.js';
 
 interface ShellProps {
   self: SelfUser;
-  staysSignedIn: boolean;
+  info: AppInfo;
 }
 
 /** The frame around everything for somebody who is signed in. */
-export function Shell({ self, staysSignedIn }: ShellProps) {
+export function Shell({ self, info }: ShellProps) {
   const { at, visit } = useNavigation();
   const servers = useQuery(serversQuery);
   // Needed from the start: they decide what may interrupt the person.
@@ -49,6 +50,12 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
   const between = count(loud.filter(({ serverId }) => serverId === null));
   const requests = people?.requests.filter(({ incoming }) => incoming).length ?? 0;
   const atHome = Math.min(100, between + Math.max(notifications, requests));
+  // What the icon of the app shows: everything that is meant for this person.
+  const forMe = atHome + count(loud.filter(({ serverId }) => serverId !== null));
+  useEffect(() => {
+    void window.eclipse.setUnread(forMe);
+  }, [forMe]);
+  useEffect(() => () => void window.eclipse.setUnread(0), []);
   const home = at !== null && at.to !== 'account' && at.to !== 'server' ? at : null;
   const inAccount = at?.to === 'account';
   const chosen = at?.to === 'server' ? at : null;
@@ -145,7 +152,7 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
           </p>
         )}
         {inAccount ? (
-          <AccountScreen self={self} staysSignedIn={staysSignedIn} />
+          <AccountScreen self={self} info={info} />
         ) : home ? (
           <HomeScreen at={home} self={self} />
         ) : (
@@ -167,6 +174,7 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
       </main>
       <VoiceBar />
       <Ringing selfId={self.id} />
+      <LinkedInvitation onAdded={open} />
       <ProfileDialog />
     </div>
   );

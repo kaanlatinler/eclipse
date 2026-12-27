@@ -23,5 +23,5 @@ export function App({ info }: { info: AppInfo }) {
     );
   }
   if (self.data === null) return <AuthScreen />;
-  return <Shell self={self.data} staysSignedIn={info.staysSignedIn} />;
+  return <Shell self={self.data} info={info} />;
 }

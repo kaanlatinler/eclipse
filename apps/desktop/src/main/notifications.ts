@@ -31,6 +31,7 @@ export function showNotification(
     open.delete(notification);
     if (sender.isDestroyed()) return;
     const window = BrowserWindow.fromWebContents(sender);
+    // It may be hidden in the tray.
     if (window?.isMinimized()) window.restore();
     window?.show();
     window?.focus();

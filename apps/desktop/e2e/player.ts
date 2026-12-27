@@ -10,6 +10,7 @@ export class Player {
   readonly email = `${this.username}@test.example`;
   app!: ElectronApplication;
   page!: Page;
+  profile!: string;
 
   async start(): Promise<void> {
     const { email } = this;
@@ -24,7 +25,8 @@ export class Player {
     await post('/auth/register', { email, username: this.username, password });
     const code = await codeFrom(email, 'Verify');
     await post('/auth/email/verify', { email, password, code });
-    ({ app: this.app, page: this.page } = await launch(await newProfile()));
+    this.profile = await newProfile();
+    ({ app: this.app, page: this.page } = await launch(this.profile));
     await this.signIn();
     await expect(this.heading('Find your people')).toBeVisible();
   }

@@ -63,7 +63,7 @@ jobs:
       - name: Allow Chromium's sandbox to start
         working-directory: apps/desktop/node_modules/electron/dist
         run: sudo chown root chrome-sandbox && sudo chmod 4755 chrome-sandbox
-      - run: sudo apt-get update && sudo apt-get install -y gnome-keyring openbox xvfb
+      - run: sudo apt-get update && sudo apt-get install -y gnome-keyring openbox xdotool xvfb
       - name: Desktop tests, with an unlocked keyring as on a real desktop
         env: { XDG_CURRENT_DESKTOP: GNOME }
         run: |

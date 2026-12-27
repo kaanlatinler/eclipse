@@ -1,5 +1,9 @@
 {
   "extends": "@eclipse/config/tsconfig.base.json",
-  "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "types": ["node"] },
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node", "electron-vite/node"]
+  },
   "include": ["src/main", "src/preload", "src/shared", "electron.vite.config.ts"]
 }

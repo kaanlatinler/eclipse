@@ -1,5 +1,6 @@
 import type { Credentials, SelfUser } from '@eclipse/shared';
 import type { ApiResult } from './call-api.js';
+import type { ChangeDesktopSettings, DesktopSettings } from './desktop.js';
 
 /** The complete surface between the renderer and the main process. */
 
@@ -40,6 +41,17 @@ export interface EclipseBridge {
   showNotification(notification: DesktopNotification): Promise<void>;
   /** Calls back with the ID of a notification that was clicked. The window is in front by then. */
   onNotificationClick(callback: (id: string) => void): void;
+  getDesktopSettings(): Promise<DesktopSettings>;
+  /** Returns what is true afterwards. A shortcut that another program has stays as it was. */
+  changeDesktopSettings(change: ChangeDesktopSettings): Promise<DesktopSettings>;
+  /** The number on the icon of the app. */
+  setUnread(count: number): Promise<void>;
+  /** The code of an invitation link that was opened, once. */
+  takeInvitation(): Promise<string | null>;
+  /** Calls back when there is one to take. */
+  onInvitation(callback: () => void): void;
+  /** Calls back when the shortcut for muting was pressed, in any program. */
+  onMutePressed(callback: () => void): void;
   /** What can be shared now. Each call replaces what was on offer before. */
   listScreens(): Promise<ScreenSource[]>;
   /** Allows one capture of something on offer. False if it no longer is. */
@@ -58,7 +70,13 @@ export const IpcChannel = {
   chooseScreen: 'media:choose-screen',
   getIdleSeconds: 'app:get-idle-seconds',
   showNotification: 'notifications:show',
+  getDesktopSettings: 'desktop:get-settings',
+  changeDesktopSettings: 'desktop:change-settings',
+  setUnread: 'desktop:set-unread',
+  takeInvitation: 'desktop:take-invitation',
 } as const;
 
-/** The only message that the main process sends by itself. */
+/** What the main process sends by itself. */
 export const NOTIFICATION_CLICKED = 'notifications:clicked';
+export const INVITATION_ARRIVED = 'desktop:invitation-arrived';
+export const MUTE_PRESSED = 'desktop:mute-pressed';

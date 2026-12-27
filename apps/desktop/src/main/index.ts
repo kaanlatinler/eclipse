@@ -1,48 +1,27 @@
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { app, BrowserWindow, Menu, net, session } from 'electron';
+import { app, crashReporter, Menu, net, session } from 'electron';
 import { registerAppScheme, serveApp } from './app-protocol.js';
 import { Auth } from './auth.js';
-import { API_URL, APP_ORIGIN } from './config.js';
+import { API_URL } from './config.js';
+import { Desktop } from './desktop.js';
 import { registerIpc } from './ipc.js';
 import { allowMedia } from './media.js';
+import { Preferences } from './preferences.js';
 import { restrictNavigation, restrictPermissions } from './security.js';
 import { SessionStore } from './session-store.js';
+import { HIDDEN } from './start-at-login.js';
 import { systemCipher } from './system-cipher.js';
+import { MainWindow } from './window.js';
+import { LINK_PROTOCOL } from '../shared/desktop.js';
 
 // Only a development run may load the interface from a server.
 const devUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL'];
 
-let mainWindow: BrowserWindow | null = null;
-
-function createWindow(): void {
-  const window = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 940,
-    minHeight: 600,
-    show: false,
-    backgroundColor: '#17161b',
-    webPreferences: {
-      preload: join(import.meta.dirname, '../preload/index.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webSecurity: true,
-      devTools: !app.isPackaged,
-    },
-  });
-  mainWindow = window;
-  window.once('ready-to-show', () => {
-    window.show();
-  });
-  window.on('closed', () => {
-    mainWindow = null;
-  });
-  window.loadURL(devUrl ?? `${APP_ORIGIN}/`).catch((error: unknown) => {
-    console.error('Could not load the interface:', error);
-  });
-}
+let desktop: Desktop | null = null;
+let mainWindow: MainWindow | null = null;
+/** Links that arrived before the app was ready. */
+const earlyLinks: string[] = [];
 
 function start(): void {
   // macOS needs its menu for the standard shortcuts. Elsewhere it only shows Electron's defaults.
@@ -62,13 +41,27 @@ function start(): void {
       appVersion: app.getVersion(),
     },
   });
-  registerIpc({ auth, staysSignedIn: () => store.persists(), devUrl });
-  createWindow();
+  const preferences = new Preferences(join(app.getPath('userData'), 'preferences.json'), {
+    // A Linux desktop may show no tray. There the person has to choose this.
+    keepRunning: process.platform !== 'linux',
+    muteShortcut: null,
+    bounds: null,
+    maximized: false,
+  });
+  const window = new MainWindow(preferences, devUrl, () => preferences.all.keepRunning);
+  mainWindow = window;
+  desktop = new Desktop(preferences, window);
+  desktop.openLink([...earlyLinks, ...process.argv]);
+  if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_PROTOCOL);
+  registerIpc({ auth, desktop, staysSignedIn: () => store.persists(), devUrl });
+  window.open({ hidden: process.argv.includes(HIDDEN) });
   app.on('activate', () => {
-    if (!mainWindow) createWindow();
+    window.show();
   });
 }
 
+// Reports stay on this computer, in the folder of the app.
+crashReporter.start({ uploadToServer: false });
 app.enableSandbox();
 registerAppScheme();
 
@@ -76,10 +69,16 @@ if (app.requestSingleInstanceLock()) {
   app.on('web-contents-created', (_event, contents) => {
     restrictNavigation(contents);
   });
-  app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+  app.on('second-instance', (_event, args) => {
+    desktop?.openLink(args);
+    mainWindow?.show();
+  });
+  // How macOS hands over links.
+  app.on('open-url', (event, link) => {
+    event.preventDefault();
+    if (desktop) desktop.openLink([link]);
+    else earlyLinks.push(link);
+    mainWindow?.show();
   });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();

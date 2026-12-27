@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   createServerSchema,
   invitationCodeSchema,
@@ -9,9 +10,10 @@ import {
 import { Plus } from 'lucide-react';
 import { z } from 'zod';
 import { Button } from '../components/button.js';
-import { Dialog } from '../components/dialog.js';
+import { Dialog, OpenDialog } from '../components/dialog.js';
 import { Field } from '../components/field.js';
 import { Form } from '../components/form.js';
+import { Loadable } from '../components/loadable.js';
 import { api } from '../lib/api.js';
 import { queryClient } from '../lib/query-client.js';
 import { useForm } from '../lib/use-form.js';
@@ -71,6 +73,59 @@ function Create({ onDone }: { onDone: (serverId: string) => Promise<void> }) {
 const codeForm = z.object({ code: z.string().trim().pipe(invitationCodeSchema) });
 type Preview = z.output<typeof invitationPreviewSchema> & { code: string };
 
+/** Shows where the invitation of an opened link leads. Joining takes a click of the person. */
+export function LinkedInvitation({ onAdded }: { onAdded: OnAdded }) {
+  const [code, setCode] = useState<string | null>(null);
+  useEffect(() => {
+    let shown = true;
+    const take = () => {
+      if (!shown) return;
+      void window.eclipse.takeInvitation().then((taken) => {
+        if (taken) setCode(taken);
+      });
+    };
+    take();
+    window.eclipse.onInvitation(take);
+    return () => {
+      shown = false;
+    };
+  }, []);
+  const preview = useQuery({
+    queryKey: ['invitation', code],
+    queryFn: ({ signal }) =>
+      api({
+        method: 'GET',
+        path: `/invitations/${code ?? ''}`,
+        schema: invitationPreviewSchema,
+        signal,
+      }),
+    enabled: code !== null,
+    gcTime: 0,
+  });
+  if (code === null) return null;
+  const close = () => {
+    setCode(null);
+  };
+  return (
+    <OpenDialog title="You’re invited" onClose={close}>
+      <Loadable query={preview} what="the invitation">
+        {(found) => (
+          <Accept
+            preview={{ ...found, code }}
+            back="Not now"
+            onBack={close}
+            onDone={async (serverId) => {
+              await queryClient.invalidateQueries({ queryKey: serversQuery.queryKey });
+              close();
+              onAdded(serverId);
+            }}
+          />
+        )}
+      </Loadable>
+    </OpenDialog>
+  );
+}
+
 function Join({ onDone }: { onDone: (serverId: string) => Promise<void> }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const form = useForm(codeForm, async ({ code }) => {
@@ -99,10 +154,12 @@ function Join({ onDone }: { onDone: (serverId: string) => Promise<void> }) {
 
 function Accept({
   preview,
+  back = 'Back',
   onDone,
   onBack,
 }: {
   preview: Preview;
+  back?: string;
   onBack: () => void;
   onDone: (serverId: string) => Promise<void>;
 }) {
@@ -118,7 +175,7 @@ function Accept({
       submit={serverId ? 'Open server' : 'Join server'}
       actions={
         <Button variant="quiet" onClick={onBack}>
-          Back
+          {back}
         </Button>
       }
     >
