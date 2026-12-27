@@ -150,6 +150,8 @@ export async function launch(profile: string): Promise<{ app: ElectronApplicatio
       // A camera with a moving picture and a microphone that beeps. Permissions stay as they are.
       '--use-fake-device-for-media-stream',
       `--use-file-for-fake-audio-capture=${sound}`,
+      // On macOS the process for sound may not read that file otherwise.
+      '--disable-features=AudioServiceSandbox',
     ],
   });
   return { app, page: await app.firstWindow() };

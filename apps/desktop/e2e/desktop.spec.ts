@@ -66,7 +66,7 @@ test('an invitation link shows the server, and joins only after a click', async 
 test('closing the window leaves the app running if the person wants that', async () => {
   await ben.button('Your account').click();
   const settings = ben.page.getByRole('region', { name: 'This computer' });
-  await settings.getByLabel('Keep running in the tray when the window is closed').check();
+  await settings.getByLabel(/^Keep running/).check();
   await expect.poll(async () => (await preferences()).keepRunning).toBe(true);
   await ben.app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.close();

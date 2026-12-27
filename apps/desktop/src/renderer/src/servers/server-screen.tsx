@@ -170,7 +170,9 @@ function Loaded({
         <section aria-label={channel.name} className="flex min-h-0 min-w-0 flex-col">
           <header className="border-line flex h-14 shrink-0 items-center gap-2.5 border-b px-5">
             <Volume2 size={18} className="text-muted shrink-0" aria-label="Voice" />
-            <h2 className="shrink-0 text-base font-semibold">{channel.name}</h2>
+            <h2 className="min-w-0 truncate text-base font-semibold" title={channel.name}>
+              {channel.name}
+            </h2>
             <p className="text-muted min-w-0 truncate">{channel.description}</p>
           </header>
           <Stage

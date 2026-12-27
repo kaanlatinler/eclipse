@@ -24,12 +24,17 @@ export async function listScreens(): Promise<ScreenSource[]> {
     thumbnailSize: { width: 320, height: 200 },
   });
   offered = new Map(sources.map((source) => [source.id, source]));
-  return sources.map(({ id, name, thumbnail }) => ({
+  const list = sources.map(({ id, name, thumbnail }): ScreenSource => ({
     id,
     name: name.slice(0, 200),
     kind: id.startsWith('screen:') ? 'SCREEN' : 'WINDOW',
     thumbnail: thumbnail.isEmpty() ? null : thumbnail.toDataURL(),
   }));
+  // macOS names the windows first, the other systems the screens.
+  return [
+    ...list.filter(({ kind }) => kind === 'SCREEN'),
+    ...list.filter(({ kind }) => kind === 'WINDOW'),
+  ];
 }
 
 /** False if it was not on offer. */

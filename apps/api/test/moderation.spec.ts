@@ -201,12 +201,12 @@ describe('moderation', () => {
         ])
         .expect(200);
       const message = await write(author, secret.id, 'Hidden');
+      const hears = await listen(moderator);
       await reportMessage(moderator, message).expect(404);
       await reportMessage(owner, message).expect(204);
-      const hears = await listen(moderator);
       expect(await reportsIn(moderator, path)).toEqual([]);
       expect(await reportsIn(owner, path)).toMatchObject([{ snapshot: 'Hidden' }]);
-      expect(hears.news).toEqual([]);
+      expect(hears.news).not.toContain('reports:changed');
       const { id } = await prisma.report.findFirstOrThrow({ where: { messageId: message.id } });
       const resolve = `${path}/reports/${id}/resolve`;
       await moderator.send('post', resolve, { status: 'RESOLVED' }).expect(404);

@@ -119,11 +119,16 @@ test('two people write to each other', async () => {
   await say(ben, ada.username, 'thanks');
   await expect(row(ada, 'thanks')).toBeVisible();
 
+  // Everything has room in the smallest window, too.
+  await ada.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(940, 600);
+  });
   await ada.button('Search messages').click();
   await ada.page.getByRole('searchbox').fill('thanks');
   const results = ada.page.getByRole('complementary', { name: 'Search' });
   await expect(results.getByText('thanks', { exact: true })).toBeVisible();
   await ada.button('Search messages').click();
+  await expect(results).toBeHidden();
 
   // Out of the list, and back with the next message.
   await ben.page.getByRole('button', { name: `Close ${ada.username}` }).click();
