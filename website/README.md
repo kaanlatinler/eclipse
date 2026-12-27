@@ -33,8 +33,8 @@ What is `null` in `src/config` does not exist yet. The pages then say so, or lea
 
 1. Choose the address and build with `SITE_URL`.
 2. Fill in `supportEmail` and `communityInvite` in `src/config/site.ts`.
-3. Fill in `src/config/legal.ts`, have a lawyer read both texts, and set `reviewed` to true. Until then both pages are marked as drafts, with the gaps in yellow.
-4. Copy `out/` to the server. `deploy/nginx.conf` is an example for an Nginx that is already there.
+3. Fill in `src/config/legal.ts`, have a lawyer read both texts, and set `reviewed` to true. Until then both pages are marked as drafts, with the gaps in yellow, and search engines are told to leave them out.
+4. Copy `out/` to the server. Build on Linux: on Windows, Next.js 16.5.3 gives some of the `.txt` files that pages load ahead wrong names, which are then missing (404). `deploy/nginx.conf` is an example for an Nginx that is already there.
 
 ## A new release
 

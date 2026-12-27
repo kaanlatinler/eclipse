@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { isDraft, LEGAL_PAGES } from '@/config/legal';
 import { site } from '@/config/site';
 import { contentOf, LOCALES, type Locale, type PageName, pathTo } from '@/content';
 
@@ -22,6 +23,7 @@ export function metadataOf(locale: Locale, page: PageName): Metadata {
   return {
     title: { absolute: full },
     description,
+    ...(LEGAL_PAGES.includes(page) && isDraft() && { robots: { index: false, follow: true } }),
     alternates: site.url
       ? {
           canonical: path,

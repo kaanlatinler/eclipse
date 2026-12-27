@@ -82,9 +82,9 @@ Before opening it to the public:
 
 ## Website
 
-Built, in `website/`, and not online. [Its README](../website/README.md) says how to change and publish it. Missing from the project owner:
+Built, in `website/`, and online at https://eclipsechat.oriondevelopment.com.tr since 2026-12-27. [Its README](../website/README.md) says how to change and publish it. Missing from the project owner:
 
-- The address of the website, a support email, and an invitation to an official server.
+- A support email, and an invitation to an official server.
 - Everything that `website/src/config/legal.ts` leaves empty, and a lawyer who reads both texts. Until then both pages say that they are drafts.
 - A published release. Until then the website offers no download.
 

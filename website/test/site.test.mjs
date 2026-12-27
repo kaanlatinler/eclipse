@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { AxeBuilder } from '@axe-core/playwright';
 import { chromium } from 'playwright-core';
+import { isDraft, LEGAL_PAGES } from '../src/config/legal.ts';
 import { serve } from './serve.mjs';
 
 const PAGES = [
@@ -20,6 +21,7 @@ const PAGES = [
   '/support',
   '/terms',
 ];
+const hidden = (path) => isDraft() && LEGAL_PAGES.includes(path.slice(1));
 const WIDTHS = [320, 390, 768, 1024, 1440, 1920, 2560];
 const SITE_URL = process.env.SITE_URL?.replace(/\/+$/, '');
 
@@ -147,7 +149,7 @@ test('every page describes itself', async () => {
     if (SITE_URL) {
       assert.equal(head.canonical.replace(/\/$/, ''), (SITE_URL + path).replace(/\/$/, ''));
       assert.ok(head.ogImage.startsWith(SITE_URL));
-      assert.match(head.robots, /^index/);
+      assert.match(head.robots, hidden(path) ? /^noindex/ : /^index/, path);
     } else {
       assert.equal(head.canonical, null);
       assert.match(head.robots, /noindex/);
@@ -158,7 +160,10 @@ test('every page describes itself', async () => {
   const listed = [...sitemap.matchAll(/<loc>(.+?)<\/loc>/g)].map(([, url]) => url);
   if (SITE_URL) {
     assert.ok(robots.includes(`Sitemap: ${SITE_URL}/sitemap.xml`));
-    assert.deepEqual(listed.map((url) => new URL(url).pathname).toSorted(), PAGES);
+    assert.deepEqual(
+      listed.map((url) => new URL(url).pathname).toSorted(),
+      PAGES.filter((path) => !hidden(path)),
+    );
     assert.ok(listed.every((url) => url.startsWith(SITE_URL)));
   } else {
     assert.match(robots, /Disallow: \/$/m);
