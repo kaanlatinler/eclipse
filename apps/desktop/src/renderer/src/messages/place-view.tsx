@@ -1,4 +1,11 @@
-import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   type Channel,
   MAX_ATTACHMENTS,
@@ -7,11 +14,13 @@ import {
   type SelfUser,
 } from '@eclipse/shared';
 import { useQuery } from '@tanstack/react-query';
-import { type LucideIcon, Pin, Search } from 'lucide-react';
+import { type LucideIcon, Pin, Search, Users } from 'lucide-react';
+import { create } from 'zustand';
 import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
 import { ApiError } from '../lib/api.js';
 import { useLive } from '../lib/live.js';
+import { useShortcut } from '../lib/shortcuts.js';
 import { Composer } from './composer.js';
 import { addFiles } from './drafts.js';
 import { MessageList } from './message-list.js';
@@ -51,6 +60,9 @@ export interface SearchScope {
   channels?: Channel[];
 }
 
+/** Stays as it is from one place to the next. */
+const usePanels = create<{ members: boolean }>(() => ({ members: false }));
+
 interface PlaceViewProps {
   place: Place;
   self: SelfUser;
@@ -60,15 +72,35 @@ interface PlaceViewProps {
   onOpenPlace?: (placeId: string, messageId: string) => void;
   /** More buttons for the header. */
   children?: ReactNode;
+  /** Who is here, as a panel of its own. */
+  members?: (onClose: () => void) => ReactNode;
   /** Something that goes on here, above the messages. */
   stage?: ReactNode;
 }
 
 /** One place where people write. Mounted anew for each. */
-export function PlaceView({ place, self, arriveAt, onOpenPlace, children, stage }: PlaceViewProps) {
+export function PlaceView({
+  place,
+  self,
+  arriveAt,
+  onOpenPlace,
+  children,
+  members,
+  stage,
+}: PlaceViewProps) {
   const { id: placeId, rights, Icon } = place;
   const timeline = useQuery(timelineQuery(placeId));
   const [panel, setPanel] = useState<'search' | 'pins' | null>(null);
+  const showsMembers = usePanels(({ members: shown }) => shown) && panel === null;
+  const setMembers = (shown: boolean) => {
+    setPanel(null);
+    usePanels.setState({ members: shown });
+  };
+  const searchField = useRef<HTMLInputElement>(null);
+  useShortcut('search', () => {
+    setPanel('search');
+    searchField.current?.focus();
+  });
   const [target, setTarget] = useState<string | null>(arriveAt);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -141,6 +173,16 @@ export function PlaceView({ place, self, arriveAt, onOpenPlace, children, stage 
             aria-pressed={panel === 'search'}
             onClick={toggle('search')}
           />
+          {members && (
+            <IconButton
+              label="Members of the server"
+              Icon={Users}
+              aria-pressed={showsMembers}
+              onClick={() => {
+                setMembers(!showsMembers);
+              }}
+            />
+          )}
         </header>
         {stage}
         {timeline.data ? (
@@ -206,12 +248,17 @@ export function PlaceView({ place, self, arriveAt, onOpenPlace, children, stage 
       {panel === 'search' && (
         <SearchPanel
           scope={place.search}
+          field={searchField}
           onOpen={open}
           onClose={() => {
             setPanel(null);
           }}
         />
       )}
+      {showsMembers &&
+        members?.(() => {
+          setMembers(false);
+        })}
     </div>
   );
 }

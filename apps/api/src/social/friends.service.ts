@@ -293,10 +293,13 @@ export class FriendsService {
 
   async changeSettings(
     userId: string,
-    changes: z.output<typeof updateSettingsSchema>,
+    { onboarded, ...changes }: z.output<typeof updateSettingsSchema>,
   ): Promise<Settings> {
     await this.throttle.pace(CHANGE, userId);
-    const data = withoutUndefined(changes);
+    const data = {
+      ...withoutUndefined(changes),
+      ...(onboarded !== undefined && { onboardingCompletedAt: onboarded ? new Date() : null }),
+    };
     const before = await this.settings(userId);
     const audience = (['presenceVisibleTo', 'profileVisibleTo'] as const).some(
       (name) => changes[name] !== undefined && changes[name] !== before[name],

@@ -13,6 +13,13 @@ export class Player {
   profile!: string;
 
   async start(): Promise<void> {
+    await this.register();
+    await this.button('Skip this').click();
+    await expect(this.heading('Find your people')).toBeVisible();
+  }
+
+  /** Up to the first steps of a new account. */
+  async register(): Promise<void> {
     const { email } = this;
     const post = async (path: string, body: object) => {
       const response = await fetch(`${API_URL}/v1${path}`, {
@@ -28,7 +35,6 @@ export class Player {
     this.profile = await newProfile();
     ({ app: this.app, page: this.page } = await launch(this.profile));
     await this.signIn();
-    await expect(this.heading('Find your people')).toBeVisible();
   }
 
   async signIn(page = this.page): Promise<void> {

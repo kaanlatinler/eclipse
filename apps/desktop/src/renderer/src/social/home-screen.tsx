@@ -8,6 +8,7 @@ import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
 import { cn } from '../lib/cn.js';
 import { type Destination, go } from '../lib/navigation.js';
+import { neighbour, useShortcut } from '../lib/shortcuts.js';
 import { unreadQuery } from '../messages/queries.js';
 import { callsQuery } from '../voice/queries.js';
 import { ConversationView } from './conversation-view.js';
@@ -32,6 +33,13 @@ export function HomeScreen({ at, self }: { at: HomePlace; self: SelfUser }) {
   const { data: unread = [] } = useQuery(unreadQuery);
   const requests = useQuery(friendsQuery).data?.requests.filter(({ incoming }) => incoming) ?? [];
   const news = useInfiniteQuery(notificationsQuery).data?.pages[0]?.unread ?? 0;
+  const step = (by: 1 | -1) => () => {
+    const isOpen = ({ id }: Conversation) => at.to === 'conversation' && at.id === id;
+    const next = neighbour(conversations.data ?? [], isOpen, by);
+    if (next) go({ to: 'conversation', id: next.id });
+  };
+  useShortcut('previousPlace', step(-1));
+  useShortcut('nextPlace', step(1));
   return (
     <div className="grid h-full grid-cols-[15rem_minmax(0,1fr)]">
       <aside className="bg-penumbra flex min-h-0 flex-col overflow-y-auto py-5">
@@ -150,7 +158,7 @@ function Entry({
           go({ to: 'conversation', id });
         }}
         className={cn(
-          'text-muted hover:text-moonlight flex w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-left',
+          'text-muted hover:text-moonlight flex w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-left compact:py-0.5',
           news && 'text-moonlight font-semibold',
           open && 'bg-raised text-moonlight',
         )}
@@ -160,7 +168,7 @@ function Entry({
           color={direct ? other.accentColor : null}
           picture={direct ? other.avatar : null}
           {...(direct && { presence: other.presence })}
-          className="size-8 text-xs"
+          className="compact:size-6 compact:text-[10px] size-8 text-xs"
         />
         <span className="min-w-0 grow">
           <span className="block truncate">{title}</span>

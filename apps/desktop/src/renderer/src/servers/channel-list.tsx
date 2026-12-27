@@ -58,7 +58,7 @@ export function ChannelList({ channels, openId, onOpen, children }: ChannelListP
                   onOpen(channel);
                 }}
                 className={cn(
-                  'text-muted hover:text-moonlight flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left',
+                  'text-muted hover:text-moonlight flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left compact:py-0.5',
                   news && 'text-moonlight font-semibold',
                   id === openId && 'bg-raised text-moonlight',
                 )}

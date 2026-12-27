@@ -5,6 +5,7 @@ import {
   channelSchema,
   type createChannelSchema,
   ErrorCode,
+  type ListedChannel,
   type Permission,
   type updateChannelSchema,
 } from '@eclipse/shared';
@@ -20,8 +21,10 @@ import {
   requirePermission,
 } from '../permissions/permission.service.js';
 import { outOfDate } from '../permissions/roles.service.js';
+import { ThrottleService } from '../throttle/throttle.service.js';
 
 const MAX_CHANNELS = 200;
+const LIST = { name: 'channels', burst: 20, everyMs: 1_000 };
 
 type Db = Prisma.TransactionClient;
 
@@ -31,6 +34,7 @@ export class ChannelsService {
     private readonly permissions: PermissionService,
     private readonly overrides: OverridesService,
     private readonly log: ModerationLogService,
+    private readonly throttle: ThrottleService,
   ) {}
 
   async createDefaults(serverId: string, tx: Db): Promise<void> {
@@ -40,6 +44,17 @@ export class ChannelsService {
         { serverId, type: 'VOICE', name: 'Lounge', position: 1 },
       ],
     });
+  }
+
+  /** Those a person can go to, in all their servers. */
+  async listAll(userId: string): Promise<ListedChannel[]> {
+    await this.throttle.pace(LIST, userId);
+    const servers = await this.permissions.forEveryServer(userId);
+    return servers.flatMap(({ access: { serverId }, channels }) =>
+      channels
+        .filter(({ channel }) => channel.type !== 'CATEGORY')
+        .map(({ channel: { id, name, type } }) => ({ id, name, type, serverId })),
+    );
   }
 
   async listVisible(access: Access, db?: Db): Promise<Channel[]> {

@@ -60,7 +60,8 @@ export const MessageRow = memo(function MessageRow({
       data-message={id}
       className={cn(
         'group hover:bg-penumbra/70 focus-within:bg-penumbra/70 relative grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-3 px-5 py-0.5',
-        !continues && 'mt-3',
+        'compact:grid-cols-[1.75rem_minmax(0,1fr)] compact:py-0',
+        !continues && 'compact:mt-1.5 mt-3',
         meant && author.id !== selfId && 'bg-violet/8',
         marked && 'bg-violet/20',
       )}
@@ -89,7 +90,7 @@ export const MessageRow = memo(function MessageRow({
         <time
           dateTime={createdAt}
           title={full.format(new Date(createdAt))}
-          className="text-muted col-start-1 self-start pt-1 text-right text-[11px] opacity-0 group-hover:opacity-100"
+          className="text-muted col-start-1 self-start compact:text-[9px] pt-1 text-right text-[11px] opacity-0 group-hover:opacity-100"
         >
           {clock.format(new Date(createdAt))}
         </time>
@@ -98,7 +99,7 @@ export const MessageRow = memo(function MessageRow({
           name={author.name}
           color={author.accentColor}
           picture={author.avatar}
-          className="col-start-1 size-10"
+          className="compact:size-7 compact:text-xs col-start-1 size-10"
         />
       )}
       <div className="col-start-2 min-w-0">
@@ -194,7 +195,7 @@ export const MessageRow = memo(function MessageRow({
 /** Shared with messages that are still on their way. */
 export function Body({ children }: { children: ReactNode }) {
   return (
-    <div className="text-[15px] leading-normal break-words whitespace-pre-wrap select-text">
+    <div className="compact:text-sm text-[15px] leading-normal break-words whitespace-pre-wrap select-text">
       {children}
     </div>
   );

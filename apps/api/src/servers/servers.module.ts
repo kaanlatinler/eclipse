@@ -5,6 +5,7 @@ import { FilesModule } from '../files/files.module.js';
 import { ModerationModule } from '../moderation/moderation.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { PermissionsModule } from '../permissions/permissions.module.js';
+import { PresenceModule } from '../presence/presence.module.js';
 import { SocialPolicyModule } from '../social/social-policy.module.js';
 import { InvitationsController } from './invitations.controller.js';
 import { InvitationsService } from './invitations.service.js';
@@ -17,6 +18,7 @@ import { ServersService } from './servers.service.js';
     AuthModule,
     FilesModule,
     PermissionsModule,
+    PresenceModule,
     ChannelsModule,
     ModerationModule,
     NotificationsModule,

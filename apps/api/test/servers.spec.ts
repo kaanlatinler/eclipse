@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
+  channelListSchema,
   channelPermissions,
   foldOverrides,
   type Override,
@@ -297,6 +298,36 @@ describe('servers', () => {
       const hidden = await outsider.send('patch', `/channels/${secret.id}`, { name: 'x' });
       expect(hidden.status).toBe(404);
       expect(JSON.stringify((await outsider.send('get', path)).body)).not.toContain(secret.id);
+    });
+
+    it('are listed over all servers, without what is hidden', async () => {
+      const [here, there] = [await setup(), await setup()];
+      const member = await here.addMember();
+      await there.addMember(member);
+      const secret = await here.addChannel({ name: 'secret' });
+      await here.addChannel({ name: 'Folder', type: 'CATEGORY' });
+      await here
+        .setOverrides(secret, [
+          { roleId: here.memberRole.id, permission: 'VIEW_CHANNEL', effect: 'DENY' },
+        ])
+        .expect(200);
+      const names = async (who: Person) => {
+        const answer = await who.send('get', '/channels').expect(200);
+        return channelListSchema
+          .parse(answer.body)
+          .channels.map(
+            ({ serverId, name }) => `${serverId === here.id ? 'here' : 'there'} ${name}`,
+          )
+          .sort();
+      };
+      expect(await names(member)).toEqual([
+        'here Lounge',
+        'here general',
+        'there Lounge',
+        'there general',
+      ]);
+      expect(await names(here.owner)).toEqual(['here Lounge', 'here general', 'here secret']);
+      expect(await names(await join())).toEqual([]);
     });
 
     it('stay private when their category is deleted or they are moved out', async () => {
