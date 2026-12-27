@@ -585,14 +585,18 @@ describe('accounts', () => {
     const [verified, waiting] = [await person().join(), person()];
     await waiting.register().expect(202);
     await codeFrom(waiting.email, 'Verify');
-    const inDays = (days: number) => Date.now() + days * 24 * 60 * 60 * 1000;
     const exists = async (who: Person) =>
       (await prisma.user.count({ where: { email: who.email } })) === 1;
 
     await app.get(CleanupService).run();
     expect([await exists(verified), await exists(waiting)]).toEqual([true, true]);
     await verified.send('get', '/users/me').expect(200);
-    await app.get(CleanupService).run(inDays(8));
+    // Older accounts, not a later clock: that would erase what other tests are registering.
+    await prisma.user.updateMany({
+      where: { email: { in: [verified.email, waiting.email] } },
+      data: { createdAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) },
+    });
+    await app.get(CleanupService).run();
     expect([await exists(verified), await exists(waiting)]).toEqual([true, false]);
   });
 });
