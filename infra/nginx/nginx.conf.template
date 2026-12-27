@@ -1,0 +1,146 @@
+# The only way in from outside, besides the media ports of LiveKit.
+# The names in ${...} come from the environment of the container.
+worker_processes auto;
+worker_rlimit_nofile 65536;
+error_log /dev/stderr warn;
+pid /run/nginx.pid;
+
+events {
+  worker_connections 16384;
+}
+
+# Port 443 belongs to TURN as well, for networks that let nothing else out. A connection says
+# which name it wants before it is encrypted, so it can be passed on without being opened.
+stream {
+  map $ssl_preread_server_name $upstream {
+    ${TURN_DOMAIN} 127.0.0.1:5349;
+    default 127.0.0.1:8443;
+  }
+  limit_conn_zone $binary_remote_addr zone=connections:10m;
+  server {
+    listen 443;
+    ssl_preread on;
+    preread_timeout 10s;
+    # Generous: a whole office may share one address.
+    limit_conn connections 500;
+    proxy_protocol on;
+    proxy_connect_timeout 5s;
+    # Both ends send something at least every minute.
+    proxy_timeout 10m;
+    proxy_pass $upstream;
+  }
+}
+
+http {
+  include /etc/nginx/mime.types;
+  default_type application/octet-stream;
+  server_tokens off;
+  sendfile on;
+
+  # Without the query: the token for LiveKit is in it.
+  log_format line escape=json '{"time":"$time_iso8601","address":"$remote_addr",'
+    '"method":"$request_method","host":"$host","path":"$uri","status":$status,'
+    '"bytes":$bytes_sent,"seconds":$request_time}';
+  access_log /dev/stdout line;
+
+  map $http_upgrade $connection_upgrade {
+    default upgrade;
+    '' '';
+  }
+  limit_req_zone $binary_remote_addr zone=health:1m rate=1r/s;
+
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  # Replaces what the client says about itself. The API trusts this and nothing before it.
+  proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection $connection_upgrade;
+  proxy_connect_timeout 5s;
+
+  ssl_certificate /etc/letsencrypt/live/eclipse/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/eclipse/privkey.pem;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+  ssl_prefer_server_ciphers off;
+  ssl_session_cache shared:tls:10m;
+  ssl_session_timeout 1d;
+  ssl_session_tickets off;
+
+  # Everything arrives through the block above, which says in a line of its own who it is from.
+  set_real_ip_from 127.0.0.1;
+  real_ip_header proxy_protocol;
+
+  # Names that are not ours get no certificate and no answer.
+  server {
+    listen 127.0.0.1:8443 ssl proxy_protocol default_server;
+    ssl_reject_handshake on;
+  }
+
+  server {
+    listen 127.0.0.1:8443 ssl proxy_protocol;
+    http2 on;
+    server_name ${API_DOMAIN};
+    client_max_body_size 1m;
+
+    # The API says itself that browsers have to come with https.
+    location / {
+      proxy_pass http://127.0.0.1:4000;
+    }
+    location /socket.io/ {
+      proxy_pass http://127.0.0.1:4000;
+      proxy_read_timeout 2m;
+      proxy_buffering off;
+    }
+    location ~* ^/health/ {
+      limit_req zone=health burst=10 nodelay;
+      proxy_pass http://127.0.0.1:4000;
+    }
+    # LiveKit calls this from the host itself.
+    location ~* ^/v1/media/webhook {
+      return 404;
+    }
+    # Installers, and the files that tell the app about a new version.
+    location /downloads/ {
+      alias /srv/downloads/;
+      add_header Strict-Transport-Security "max-age=31536000" always;
+      add_header X-Content-Type-Options nosniff always;
+      add_header Cache-Control no-cache always;
+    }
+  }
+
+  server {
+    listen 127.0.0.1:8443 ssl proxy_protocol;
+    http2 on;
+    server_name ${LIVEKIT_DOMAIN};
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    # Lesser errors repeat the whole request, and the token is in it.
+    error_log /dev/stderr crit;
+    location / {
+      proxy_pass http://127.0.0.1:7880;
+      proxy_read_timeout 1h;
+      proxy_buffering off;
+    }
+  }
+
+  # Port 80 proves to Let's Encrypt that the names are ours, and sends everybody else away.
+  server {
+    listen 80 default_server;
+    server_name _;
+    location /.well-known/acme-challenge/ {
+      root /srv/challenges;
+    }
+    location / {
+      return 301 https://$host$request_uri;
+    }
+  }
+
+  # For the health check of the container.
+  server {
+    listen 127.0.0.1:8080;
+    access_log off;
+    location / {
+      return 204;
+    }
+  }
+}

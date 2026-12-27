@@ -24,7 +24,13 @@ export default {
   // Uploading is a step of its own. This only writes the files that the updater reads.
   publish: updateUrl ? { provider: 'generic', url: updateUrl } : null,
   win: { target: ['nsis'], icon: 'resources/icon.png' },
-  nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true },
+  nsis: {
+    oneClick: false,
+    perMachine: false,
+    allowToChangeInstallationDirectory: true,
+    // GitHub renames files that have a space in their name.
+    artifactName: '${productName}-Setup-${version}.${ext}',
+  },
   mac: {
     // Updates on macOS are taken from the zip.
     target: ['dmg', 'zip'],

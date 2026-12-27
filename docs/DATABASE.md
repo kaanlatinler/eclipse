@@ -69,5 +69,5 @@ A channel can hold a million messages, and deleting those takes minutes. `Remova
 ## Migrations
 
 - `prisma migrate dev` creates one. Read the SQL before committing it.
-- `prisma migrate deploy` applies them in production, as a separate step before the new API version starts.
+- `prisma migrate deploy` applies them in production, as a separate step before the new API version starts. `scripts/production.sh deploy` does both, with a backup before.
 - Destructive changes take two releases: stop using the column, then drop it.

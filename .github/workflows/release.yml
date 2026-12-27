@@ -1,0 +1,107 @@
+# Builds the installers of the version in apps/desktop/package.json and puts them into a draft
+# release. Only by hand, and nobody sees the draft until somebody publishes it.
+# docs/DEPLOYMENT.md says what to set up first.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Installers for ${{ matrix.system }}
+    strategy:
+      matrix:
+        include:
+          - { system: Windows, os: windows-2025, arguments: --win --x64 }
+          - { system: macOS, os: macos-15, arguments: --mac --x64 --arm64 }
+          - { system: Linux, os: ubuntu-24.04, arguments: --linux --x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    # Holds the addresses and the certificates. Give it reviewers to have releases approved.
+    environment: release
+    env:
+      ECLIPSE_API_URL: ${{ vars.ECLIPSE_API_URL }}
+      ECLIPSE_STORAGE_URL: ${{ vars.ECLIPSE_STORAGE_URL }}
+      ECLIPSE_MEDIA_URL: ${{ vars.ECLIPSE_MEDIA_URL }}
+      ECLIPSE_UPDATE_URL: ${{ vars.ECLIPSE_UPDATE_URL }}
+    steps:
+      - name: Check that the addresses are set
+        shell: bash
+        run: |
+          # Without them the app would look for its server on the computer it runs on.
+          for name in API STORAGE MEDIA UPDATE; do
+            variable="ECLIPSE_${name}_URL"
+            [[ ${!variable} =~ ^(https|wss):// ]] || { echo "::error::Set $variable"; exit 1; }
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # Without the shared cache: what another run left there must not get into a release.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @eclipse/desktop... build
+      - name: Build and sign
+        shell: bash
+        env:
+          SIGNING_LINK: ${{ matrix.system == 'Windows' && secrets.WINDOWS_CERTIFICATE || matrix.system == 'macOS' && secrets.MACOS_CERTIFICATE || '' }}
+          SIGNING_PASSWORD: ${{ matrix.system == 'Windows' && secrets.WINDOWS_CERTIFICATE_PASSWORD || matrix.system == 'macOS' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          NOTARY_ID: ${{ matrix.system == 'macOS' && secrets.APPLE_ID || '' }}
+          NOTARY_PASSWORD: ${{ matrix.system == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          NOTARY_TEAM: ${{ matrix.system == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          # electron-builder takes an empty variable for a certificate that it cannot find.
+          if [[ -n $SIGNING_LINK ]]; then
+            export CSC_LINK=$SIGNING_LINK CSC_KEY_PASSWORD=$SIGNING_PASSWORD
+            unset CSC_IDENTITY_AUTO_DISCOVERY
+          elif [[ $RUNNER_OS != Linux ]]; then
+            echo '::warning::There is no certificate, so these installers are not signed.'
+          fi
+          if [[ -n $NOTARY_ID ]]; then
+            export APPLE_ID=$NOTARY_ID APPLE_APP_SPECIFIC_PASSWORD=$NOTARY_PASSWORD \
+              APPLE_TEAM_ID=$NOTARY_TEAM
+          fi
+          pnpm --filter @eclipse/desktop run package ${{ matrix.arguments }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-${{ matrix.system }}
+          path: |
+            apps/desktop/release/Eclipse-*
+            apps/desktop/release/latest*.yml
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: Draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          if gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' |
+            grep -qx "v$version"; then
+            echo "::error::$version exists already. Raise the version in apps/desktop/package.json"
+            exit 1
+          fi
+          gh run download "$GITHUB_RUN_ID" --dir parts
+          mkdir files && mv parts/*/* files/ && cd files
+          sha256sum -- * > /tmp/SHA256SUMS && mv /tmp/SHA256SUMS .
+          cat SHA256SUMS
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Eclipse $version" \
+            --generate-notes -- *

@@ -47,7 +47,7 @@ sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
 
 On Linux the tests use the desktop keyring when there is one. Without one they check that the session is not saved.
 
-CI runs all tests on Linux, Windows and macOS, and builds the installers on the last two. Those machines cannot run Linux containers, so `scripts/native-services.mjs` starts the same services there without Docker. It is meant for a machine that is thrown away afterwards.
+CI runs all tests on Linux, Windows and macOS, builds the installers on the last two, and starts the production setup (`scripts/try-production.sh`). Those machines cannot run Linux containers, so `scripts/native-services.mjs` starts the same services there without Docker. It is meant for a machine that is thrown away afterwards.
 
 ## Environment variables
 
@@ -75,7 +75,7 @@ CI runs all tests on Linux, Windows and macOS, and builds the installers on the 
 
 `pnpm build`, then `pnpm --filter @eclipse/desktop package` makes the installers for the system it runs on, in `apps/desktop/release`: NSIS on Windows, DMG and ZIP on macOS, AppImage and deb on Linux. It publishes nothing.
 
-To release an update, raise the version in `apps/desktop/package.json`, build with `ECLIPSE_UPDATE_URL`, and put everything from `release` that has the new version, together with the `latest*.yml` files, into that folder. The `.yml` files go last.
+[DEPLOYMENT.md](DEPLOYMENT.md) says how to release them.
 
 Installers are unsigned until `electron-builder` finds a certificate: `CSC_LINK` and `CSC_KEY_PASSWORD`, and for notarization on macOS `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. macOS refuses to update an unsigned app.
 

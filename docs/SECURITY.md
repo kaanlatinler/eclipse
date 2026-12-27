@@ -153,4 +153,4 @@ Only `http` and `https` on ports 80 and 443. Every address of the host must be p
 
 ## Secrets
 
-All secrets come from the environment and are validated at start. Mail in production is refused unless the connection is encrypted. The API refuses to start in production with a missing, short or development value. Secrets, tokens, passwords and message content are never logged.
+All secrets come from the environment and are validated at start. `scripts/production.sh init` makes those of production at random, in a file that only its owner can read. Mail in production is refused unless the connection is encrypted. The API refuses to start in production with a missing, short or development value. Secrets, tokens, passwords and message content are never logged.
