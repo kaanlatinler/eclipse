@@ -12,6 +12,8 @@ export function configureApp(app: NestExpressApplication): Env {
   app.set('query parser', 'simple');
   app.use(helmet());
   app.useBodyParser('json', { limit: '64kb' });
+  // The signature of LiveKit covers the exact text.
+  app.useBodyParser('text', { limit: '256kb', type: 'application/webhook+json' });
   app.enableCors({
     origin: env.ALLOWED_ORIGINS,
     credentials: false,

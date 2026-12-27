@@ -55,6 +55,8 @@ services:
       LIVEKIT_KEYS: '${LIVEKIT_API_KEY:?run pnpm run setup}: ${LIVEKIT_API_SECRET:?run pnpm run setup}'
     command: ['--config', '/etc/livekit.yaml', '--node-ip', '127.0.0.1']
     ports: ['127.0.0.1:7880:7880', '127.0.0.1:7881:7881', '127.0.0.1:7882:7882/udp']
+    # Where the API runs. On Linux it is reached only if it listens on that address too.
+    extra_hosts: ['host.docker.internal:host-gateway']
     volumes: ['../livekit/livekit.dev.yaml:/etc/livekit.yaml:ro']
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:7880/']

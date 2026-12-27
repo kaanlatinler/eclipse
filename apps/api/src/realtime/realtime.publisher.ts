@@ -20,6 +20,13 @@ export interface RealtimeConnections {
   sessionsChanged(userId: string): Promise<void>;
 }
 
+/** Hears about every change that can end somebody's access. Must not throw. */
+export interface AccessListener {
+  serverChanged(serverId: string): Promise<void>;
+  conversationChanged(conversationId: string): Promise<void>;
+  sessionsChanged(userId: string): Promise<void>;
+}
+
 /**
  * How the rest of the application reaches connected clients. Call it only after the transaction
  * has committed: it announces what is stored, and never something that may still be undone.
@@ -27,9 +34,14 @@ export interface RealtimeConnections {
 @Injectable()
 export class RealtimePublisher {
   private connections?: RealtimeConnections;
+  private readonly listeners: AccessListener[] = [];
 
   connect(connections: RealtimeConnections): void {
     this.connections = connections;
+  }
+
+  onAccessChange(listener: AccessListener): void {
+    this.listeners.push(listener);
   }
 
   toChannel<Event extends ServerEvent>(
@@ -55,10 +67,24 @@ export class RealtimePublisher {
     serverId: string,
     { joined = [], access = true }: Partial<Omit<ServerChange, 'serverId'>> = {},
   ): Promise<void> {
-    await this.connections?.serverChanged({ serverId, joined, access });
+    await Promise.all([
+      this.connections?.serverChanged({ serverId, joined, access }),
+      ...(access ? this.listeners.map((listener) => listener.serverChanged(serverId)) : []),
+    ]);
+  }
+
+  /** Its members, or whether the two in it may have contact. */
+  async conversationChanged(userIds: Iterable<string>, conversationId: string): Promise<void> {
+    this.toUsers(userIds, 'conversation:changed', { conversationId });
+    await Promise.all(
+      this.listeners.map((listener) => listener.conversationChanged(conversationId)),
+    );
   }
 
   async sessionsChanged(userId: string): Promise<void> {
-    await this.connections?.sessionsChanged(userId);
+    await Promise.all([
+      this.connections?.sessionsChanged(userId),
+      ...this.listeners.map((listener) => listener.sessionsChanged(userId)),
+    ]);
   }
 }

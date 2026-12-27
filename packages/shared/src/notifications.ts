@@ -6,7 +6,14 @@ const placeSchema = z.object({ id: idSchema, name: z.string() });
 
 export const notificationSchema = z.object({
   id: idSchema,
-  type: z.enum(['MENTION', 'REPLY', 'FRIEND_REQUEST', 'FRIEND_ACCEPTED', 'SERVER_INVITATION']),
+  type: z.enum([
+    'MENTION',
+    'REPLY',
+    'FRIEND_REQUEST',
+    'FRIEND_ACCEPTED',
+    'SERVER_INVITATION',
+    'MISSED_CALL',
+  ]),
   actor: personSchema,
   server: placeSchema.nullable(),
   channel: placeSchema.nullable(),
@@ -14,6 +21,8 @@ export const notificationSchema = z.object({
   message: z.object({ id: idSchema, excerpt: z.string() }).nullable(),
   /** For server invitations that can still be used. */
   invitationCode: z.string().nullable(),
+  /** For missed calls. */
+  conversationId: idSchema.nullable(),
   read: z.boolean(),
   createdAt: z.iso.datetime(),
 });

@@ -27,6 +27,12 @@ const envSchema = z
     S3_BUCKET: z.string().min(3),
     S3_ACCESS_KEY_ID: z.string().min(1),
     S3_SECRET_ACCESS_KEY: z.string().min(1),
+    /** Clients connect here themselves. */
+    LIVEKIT_URL: z.url({ protocol: /^wss?$/ }),
+    /** Where the API reaches LiveKit, if that is not the same. */
+    LIVEKIT_API_URL: z.url({ protocol: /^https?$/ }).optional(),
+    LIVEKIT_API_KEY: z.string().min(1),
+    LIVEKIT_API_SECRET: z.string().min(32, 'needs at least 32 characters'),
     MAX_FILE_MB: z.coerce.number().int().min(1).max(2000).default(25),
     /** For all files of one person together. */
     STORAGE_QUOTA_MB: z.coerce.number().int().min(1).default(1024),
@@ -63,6 +69,13 @@ const envSchema = z
         message: 'must use https:// in production',
       });
     }
+    if (!env.LIVEKIT_URL.startsWith('wss://')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['LIVEKIT_URL'],
+        message: 'must use wss:// in production',
+      });
+    }
     if (env.S3_SECRET_ACCESS_KEY.length < 24) {
       ctx.addIssue({
         code: 'custom',
@@ -78,7 +91,11 @@ const envSchema = z
       });
     }
   })
-  .transform((env) => ({ ...env, TRUSTED_PROXY_HOPS: env.TRUSTED_PROXY_HOPS ?? 0 }));
+  .transform((env) => ({
+    ...env,
+    TRUSTED_PROXY_HOPS: env.TRUSTED_PROXY_HOPS ?? 0,
+    LIVEKIT_API_URL: env.LIVEKIT_API_URL ?? env.LIVEKIT_URL.replace(/^ws/, 'http'),
+  }));
 
 export type Env = z.infer<typeof envSchema>;
 

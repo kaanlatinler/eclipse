@@ -52,6 +52,20 @@ export class SessionService {
     return session !== null;
   }
 
+  /** Those of these sessions that have not ended. */
+  async liveAmong(sessions: readonly Auth[]): Promise<Set<string>> {
+    const rows = await this.prisma.session.findMany({
+      where: {
+        OR: sessions.map(({ userId, sessionId }) => ({ userId, id: sessionId })),
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+        user: { status: 'ACTIVE' },
+      },
+      select: { id: true },
+    });
+    return new Set(rows.map(({ id }) => id));
+  }
+
   /** The caller has verified the person and holds the lock on their row. */
   async create(
     userId: string,

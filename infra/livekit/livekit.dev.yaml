@@ -7,3 +7,9 @@ rtc:
 room:
   # Rooms exist only when the API creates them.
   auto_create: false
+# Somebody who was removed cannot come back with the token they had.
+token_revocation:
+  enabled: true
+webhook:
+  api_key: eclipse-dev
+  urls: ['http://host.docker.internal:4000/v1/media/webhook']
