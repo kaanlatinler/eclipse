@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { ModerationModule } from '../moderation/moderation.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { AccessTokenService } from './access-token.service.js';
 import { AccountController } from './account.controller.js';
@@ -15,7 +16,7 @@ import { RegistrationService } from './registration.service.js';
 import { SessionService } from './session.service.js';
 
 @Module({
-  imports: [UsersModule],
+  imports: [UsersModule, ModerationModule],
   controllers: [AuthController, AccountController],
   providers: [
     AccessTokenService,
@@ -29,6 +30,6 @@ import { SessionService } from './session.service.js';
     SessionService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [AccessTokenService, PasswordConfirmation, SessionService],
+  exports: [AccessTokenService, AccountService, PasswordConfirmation, SessionService],
 })
 export class AuthModule {}

@@ -10,6 +10,7 @@ import { MetaModule } from './meta/meta.module.js';
 import { PermissionsModule } from './permissions/permissions.module.js';
 import { ConversationsModule } from './conversations/conversations.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
+import { AdministrationModule } from './moderation/administration.module.js';
 import { SocialModule } from './social/social.module.js';
 import { FilesModule } from './files/files.module.js';
 import { MediaModule } from './media/media.module.js';
@@ -41,6 +42,7 @@ import { UsersModule } from './users/users.module.js';
     ConversationsModule,
     NotificationsModule,
     SocialModule,
+    AdministrationModule,
     GatewayModule,
     HealthModule,
     MetaModule,

@@ -9,6 +9,7 @@ import {
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { lockActiveUser } from '../auth/lock-user.js';
+import { mails } from '../auth/mails.js';
 import { PasswordConfirmation } from '../auth/password-confirmation.js';
 import { ChannelsService } from '../channels/channels.service.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -16,6 +17,7 @@ import { withoutUndefined } from '../database/without-undefined.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { FilesService } from '../files/files.service.js';
 import { ApiError } from '../http/api-error.js';
+import { MailService } from '../mail/mail.service.js';
 import { ModerationLogService } from '../moderation/moderation-log.service.js';
 import {
   type Access,
@@ -52,6 +54,7 @@ export class ServersService {
     private readonly audit: AuditService,
     private readonly realtime: RealtimePublisher,
     private readonly files: FilesService,
+    private readonly mail: MailService,
   ) {}
 
   /** In the order they were joined. */
@@ -144,6 +147,45 @@ export class ServersService {
         tx,
       );
     });
+  }
+
+  /** For the platform's administrators. The caller has checked that it is one. */
+  async deleteAsPlatform(
+    adminId: string,
+    serverId: string,
+    reason: string,
+    ip: string,
+  ): Promise<void> {
+    const { name, email } = await this.permissions.changeAsPlatform(serverId, async (tx) => {
+      const server = await tx.server.findUnique({
+        where: { id: serverId },
+        include: { owner: { select: { email: true } } },
+      });
+      if (!server) throw new NotFoundException();
+      const { name, ownerId } = server;
+      await tx.server.delete({ where: { id: serverId } });
+      await this.log.record(
+        {
+          action: 'SERVER_REMOVED',
+          actorId: adminId,
+          targetUserId: ownerId,
+          reason,
+          details: { name },
+        },
+        tx,
+      );
+      await this.audit.record(
+        {
+          event: 'admin.server_deleted',
+          userId: adminId,
+          ip,
+          metadata: { serverId, name, ownerId, reason },
+        },
+        tx,
+      );
+      return { name, email: server.owner.email };
+    });
+    if (email) this.mail.send(mails.serverRemoved(email, name, reason));
   }
 
   async transfer(

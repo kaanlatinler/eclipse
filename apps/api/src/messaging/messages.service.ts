@@ -34,6 +34,7 @@ const CHANGE = { name: 'message-change', burst: 20, everyMs: 500 };
 const MAX_MENTIONS = 20;
 
 type Db = Prisma.TransactionClient;
+type Created = Awaited<ReturnType<NotificationsService['create']>>;
 
 @Injectable()
 export class MessagesService {
@@ -216,14 +217,15 @@ export class MessagesService {
   async delete(userId: string, messageId: string): Promise<void> {
     const place = await this.placeOf(userId, messageId);
     await this.throttle.pace(CHANGE, userId);
-    const fileIds = await this.prisma.$transaction(async (tx) => {
+    const removed = await this.prisma.$transaction(async (tx) => {
       const { authorId } = await lockMessage(messageId, tx);
       const { serverId, may } = await this.placeOf(userId, messageId, tx);
+      let notified: Created = [];
       if (authorId !== userId) {
         if (!serverId || !may.moderate) {
           throw forbidden('You can only delete your own messages');
         }
-        await this.log.record(
+        const moderationId = await this.log.record(
           {
             serverId,
             actorId: userId,
@@ -233,25 +235,105 @@ export class MessagesService {
           },
           tx,
         );
+        notified = await this.notifyOfRemoval(authorId, serverId, moderationId, tx);
       }
-      const attachments = await tx.messageAttachment.findMany({ where: { messageId } });
-      await tx.message.update({
+      return { fileIds: await this.empty(messageId, tx), notified };
+    });
+    await this.afterRemoval(place, messageId, removed);
+  }
+
+  /** For the platform's administrators. The caller has checked that it is one, and that they may. */
+  async removeAsPlatform(messageId: string, record: (tx: Db) => Promise<void>): Promise<void> {
+    const { place, ...removed } = await this.prisma.$transaction(async (tx) => {
+      const { authorId } = await lockMessage(messageId, tx);
+      const { channel, ...message } = await tx.message.findUniqueOrThrow({
         where: { id: messageId },
-        data: {
-          content: '',
-          deletedAt: new Date(),
-          mentionsEveryone: false,
-          attachments: { deleteMany: {} },
-          mentions: { deleteMany: {} },
-          reactions: { deleteMany: {} },
-          linkPreviews: { deleteMany: {} },
+        select: {
+          channelId: true,
+          channel: { select: { serverId: true } },
+          direct: { select: { conversationId: true } },
         },
       });
-      await tx.pinnedMessage.deleteMany({ where: { messageId } });
-      await this.notifications.withdraw({ messageId }, tx);
-      return attachments.map(({ fileId }) => fileId);
+      const serverId = channel?.serverId ?? null;
+      const { channelId } = message;
+      const moderationId = await this.log.record(
+        {
+          action: 'MESSAGE_REMOVED',
+          targetUserId: authorId,
+          ...(serverId && { serverId }),
+          ...(channelId && { channelId }),
+        },
+        tx,
+      );
+      await record(tx);
+      return {
+        place: { id: placeOf(message), serverId },
+        notified: await this.notifyOfRemoval(authorId, null, moderationId, tx),
+        fileIds: await this.empty(messageId, tx),
+      };
     });
+    await this.afterRemoval(place, messageId, removed);
+  }
+
+  /**
+   * What a report is about, as the person can see it now. Nobody can change it until the report is
+   * stored.
+   */
+  async forReport(
+    userId: string,
+    messageId: string,
+    tx: Db,
+  ): Promise<{ authorId: string; serverId: string | null; text: string }> {
+    const { authorId, content } = await lockMessage(messageId, tx);
+    const { serverId } = await this.placeOf(userId, messageId, tx);
+    const files = await tx.messageAttachment.findMany({
+      where: { messageId },
+      select: { file: { select: { originalName: true } } },
+      orderBy: { position: 'asc' },
+    });
+    const names = files.map(({ file }) => file.originalName).join(', ');
+    return { authorId, serverId, text: content || names };
+  }
+
+  /** Takes out everything that was in it. Returns its files, to be discarded after the commit. */
+  private async empty(messageId: string, tx: Db): Promise<string[]> {
+    const attachments = await tx.messageAttachment.findMany({ where: { messageId } });
+    await tx.message.update({
+      where: { id: messageId },
+      data: {
+        content: '',
+        deletedAt: new Date(),
+        mentionsEveryone: false,
+        attachments: { deleteMany: {} },
+        mentions: { deleteMany: {} },
+        reactions: { deleteMany: {} },
+        linkPreviews: { deleteMany: {} },
+      },
+    });
+    await tx.pinnedMessage.deleteMany({ where: { messageId } });
+    await this.notifications.withdraw({ messageId }, tx);
+    return attachments.map(({ fileId }) => fileId);
+  }
+
+  private notifyOfRemoval(
+    userId: string,
+    serverId: string | null,
+    moderationId: string,
+    tx: Db,
+  ): Promise<Created> {
+    return this.notifications.create(
+      [{ type: 'MODERATION', userId, moderationId, ...(serverId && { serverId }) }],
+      tx,
+    );
+  }
+
+  private async afterRemoval(
+    place: Pick<Place, 'id' | 'serverId'>,
+    messageId: string,
+    { fileIds, notified }: { fileIds: string[]; notified: Created },
+  ): Promise<void> {
     await this.tell(place, 'message:deleted', { placeId: place.id, messageId });
+    await this.notifications.announce(notified);
     if (fileIds.length > 0) await this.files.discardLeftovers(fileIds);
   }
 
@@ -296,7 +378,7 @@ export class MessagesService {
 
   /** Reaches exactly the people who can see the place now, not when the request came in. */
   async tell<Event extends ServerEvent>(
-    { id, serverId }: Place,
+    { id, serverId }: Pick<Place, 'id' | 'serverId'>,
     event: Event,
     data: ServerEventData<Event>,
   ): Promise<void> {

@@ -133,6 +133,30 @@ export class PermissionService {
     );
   }
 
+  /**
+   * People who have this right in a channel through a role or an override of their own. Whoever has
+   * it only because every member does is left out.
+   */
+  async whoMay(
+    channel: { id: string; serverId: string },
+    permission: Permission,
+    db: Db = this.prisma,
+  ): Promise<string[]> {
+    const { serverId } = channel;
+    const { ownerId } = await db.server.findUniqueOrThrow({ where: { id: serverId } });
+    const candidates = await db.serverMember.findMany({
+      where: { serverId, OR: [{ roles: { some: {} } }, { userId: ownerId }] },
+      select: { userId: true },
+    });
+    const named = await db.channelPermission.findMany({
+      where: { serverId, permission, effect: 'ALLOW', userId: { not: null } },
+      select: { userId: true },
+    });
+    const userIds = new Set([...candidates, ...named].flatMap(({ userId }) => userId ?? []));
+    const rights = await this.inChannel(channel, [...userIds], db);
+    return [...rights].flatMap(([userId, held]) => (held.has(permission) ? [userId] : []));
+  }
+
   /** Throws 404 unless the person can see the channel. */
   async forChannel(
     userId: string,
@@ -218,10 +242,27 @@ export class PermissionService {
     affects: { access: boolean } = { access: true },
   ): Promise<Result> {
     await this.throttle.pace(CHANGE, userId);
+    return this.inTurn(
+      serverId,
+      async (tx) => run(tx, await this.forServer(userId, serverId, tx)),
+      affects,
+    );
+  }
+
+  /** For the platform's administrators, who need not be members. The caller checks who they are. */
+  changeAsPlatform<Result>(serverId: string, run: (tx: Db) => Promise<Result>): Promise<Result> {
+    return this.inTurn(serverId, run, { access: true });
+  }
+
+  private async inTurn<Result>(
+    serverId: string,
+    run: (tx: Db) => Promise<Result>,
+    affects: { access: boolean },
+  ): Promise<Result> {
     const result = await this.turns.take([serverId], () =>
       this.prisma.$transaction(async (tx) => {
         await lockServer(serverId, tx);
-        return run(tx, await this.forServer(userId, serverId, tx));
+        return run(tx);
       }),
     );
     await this.realtime.serverChanged(serverId, affects);

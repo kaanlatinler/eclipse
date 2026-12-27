@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ErrorCode } from '@eclipse/shared';
 import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -6,6 +6,7 @@ import { isUniqueViolation } from '../database/unique-violation.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { MailService } from '../mail/mail.service.js';
+import { ModerationLogService } from '../moderation/moderation-log.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { SocialPolicy } from '../social/social-policy.service.js';
 import { UsersService } from '../users/users.service.js';
@@ -33,6 +34,7 @@ export class AccountService {
     private readonly policy: SocialPolicy,
     private readonly mail: MailService,
     private readonly audit: AuditService,
+    private readonly log: ModerationLogService,
     private readonly realtime: RealtimePublisher,
   ) {}
 
@@ -169,6 +171,77 @@ export class AccountService {
     if (contacts.size > 0) this.realtime.toUsers(contacts, 'friends:changed', {});
   }
 
+  /**
+   * For the platform's administrators. The caller has checked that it is one. An administrator
+   * cannot shut out another: that takes the server's command line.
+   */
+  async suspend(adminId: string, userId: string, reason: string, ip: string): Promise<void> {
+    const contacts = await this.policy.contactsOf(userId);
+    const { email, username } = await this.prisma.$transaction(async (tx) => {
+      const user = await this.lockForAdmin(userId, tx);
+      if (user.platformRole === 'ADMIN') {
+        throw conflict('Administrators of Eclipse can’t be suspended here');
+      }
+      if (user.status === 'SUSPENDED') throw conflict('This account is already suspended');
+      await tx.user.update({ where: { id: userId }, data: { status: 'SUSPENDED' } });
+      await this.codes.voidAll(userId, tx);
+      await this.sessions.revoke({ userId }, 'suspended', tx);
+      await this.log.record(
+        {
+          action: 'USER_SUSPENDED',
+          actorId: adminId,
+          targetUserId: userId,
+          reason,
+          details: { was: user.status },
+        },
+        tx,
+      );
+      const metadata = { targetUserId: userId, username: user.username };
+      await this.audit.record({ event: 'admin.user_suspended', userId: adminId, ip, metadata }, tx);
+      return user;
+    });
+    await this.realtime.sessionsChanged(userId);
+    if (contacts.size > 0) this.realtime.toUsers(contacts, 'friends:changed', {});
+    this.mail.send(mails.suspended(email, username, reason));
+  }
+
+  /** The account is again what it was before. */
+  async reinstate(adminId: string, userId: string, ip: string): Promise<void> {
+    const { email, username } = await this.prisma.$transaction(async (tx) => {
+      const user = await this.lockForAdmin(userId, tx);
+      if (user.status !== 'SUSPENDED') throw conflict('This account is not suspended');
+      const deactivated = await this.log.wasDeactivated(userId, tx);
+      await tx.user.update({
+        where: { id: userId },
+        data: { status: deactivated ? 'DEACTIVATED' : 'ACTIVE' },
+      });
+      await this.log.record(
+        { action: 'USER_REINSTATED', actorId: adminId, targetUserId: userId },
+        tx,
+      );
+      const metadata = { targetUserId: userId, username: user.username };
+      await this.audit.record(
+        { event: 'admin.user_reinstated', userId: adminId, ip, metadata },
+        tx,
+      );
+      return user;
+    });
+    const contacts = await this.policy.contactsOf(userId);
+    if (contacts.size > 0) this.realtime.toUsers(contacts, 'friends:changed', {});
+    this.mail.send(mails.reinstated(email, username));
+  }
+
+  /** 404 for an account that is gone, or was never confirmed. */
+  private async lockForAdmin(userId: string, tx: Prisma.TransactionClient) {
+    await tx.$queryRaw`SELECT 1 FROM "users" WHERE "id" = ${userId}::uuid FOR UPDATE`;
+    const user = await tx.user.findFirst({
+      where: { id: userId, emailVerifiedAt: { not: null }, status: { not: 'DELETED' } },
+      select: { username: true, email: true, status: true, platformRole: true },
+    });
+    if (!user?.email) throw new NotFoundException();
+    return { ...user, email: user.email };
+  }
+
   private revokeOthers(
     auth: Auth,
     reason: 'password_changed' | 'email_changed',
@@ -192,4 +265,8 @@ export class AccountService {
       return change(tx, { email });
     });
   }
+}
+
+function conflict(message: string): ApiError {
+  return new ApiError(HttpStatus.CONFLICT, ErrorCode.OUT_OF_DATE, message);
 }

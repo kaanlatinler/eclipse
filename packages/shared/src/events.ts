@@ -39,6 +39,8 @@ export const serverEvents = {
   'call:changed': z.object({ conversationId: idSchema }),
   'presence:changed': z.object({ userId: idSchema, presence: presenceSchema }),
   'notification:created': notificationSchema,
+  /** For whoever can act on them. `serverId` is null for the administrators of Eclipse. */
+  'reports:changed': z.object({ serverId: idSchema.nullable() }),
   /** Read or changed on another device. */
   'notifications:changed': z.object({}),
   'settings:changed': z.object({}),

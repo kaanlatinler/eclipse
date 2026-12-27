@@ -812,6 +812,12 @@ enum ReportTarget {
   SERVER
 }
 
+/// Who handles a report: the moderators of the server, or the platform's administrators.
+enum ReportAudience {
+  SERVER
+  PLATFORM
+}
+
 enum ReportReason {
   SPAM
   HARASSMENT
@@ -832,6 +838,7 @@ enum ReportStatus {
 model Report {
   id             String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
   reporterId     String       @db.Uuid
+  audience       ReportAudience @default(PLATFORM)
   targetType     ReportTarget
   targetUserId   String?      @db.Uuid
   targetServerId String?      @db.Uuid
@@ -852,7 +859,7 @@ model Report {
   message      Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)
   resolvedBy   User?    @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
 
-  @@index([status, id])
+  @@index([audience, status, id(sort: Desc)])
   @@index([targetServerId, status])
   @@index([targetUserId])
   @@index([messageId])

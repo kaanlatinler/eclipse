@@ -49,6 +49,32 @@ ${IGNORE}`,
 If this wasn’t you, choose “Forgot password” in Eclipse now to take your account back.`,
   }),
 
+  suspended: (to: string, username: string, reason: string): Mail => ({
+    to,
+    subject: 'Your Eclipse account was suspended',
+    text: `The people who run this Eclipse service suspended your account “${username}”. You can’t sign in, and nobody can reach you there.
+
+They gave this reason:
+
+${reason}`,
+  }),
+
+  serverRemoved: (to: string, server: string, reason: string): Mail => ({
+    to,
+    subject: 'Your Eclipse server was removed',
+    text: `The people who run this Eclipse service deleted your server “${server}”, with its channels and messages.
+
+They gave this reason:
+
+${reason}`,
+  }),
+
+  reinstated: (to: string, username: string): Mail => ({
+    to,
+    subject: 'Your Eclipse account is open again',
+    text: `The suspension of your account “${username}” has ended. You can sign in again.`,
+  }),
+
   emailChanged: (to: string, newEmail: string): Mail => ({
     to,
     subject: 'Your Eclipse email was changed',

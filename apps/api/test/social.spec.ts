@@ -222,7 +222,7 @@ describe('social', () => {
     expect(await unread(mira)).toEqual([]);
     const answer = await say(mira, room.id, 'something');
     await say(kaan, room.id, 'an answer', { replyToId: answer.id });
-    expect((await notifications(mira)).items.map(({ actor }) => actor.id)).not.toContain(
+    expect((await notifications(mira)).items.map(({ actor }) => actor?.id)).not.toContain(
       idOf(kaan),
     );
     // Who was blocked is not told, and sees nothing private.
