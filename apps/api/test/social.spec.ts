@@ -133,16 +133,15 @@ describe('social', () => {
 
     it('declines and withdraws quietly, and stops somebody who does not take no', async () => {
       const [kaan, mira] = [await join(), await join()];
-      const [first, second, third, fourth] = [0, 1, 2, 3].map(() => async () => {
+      const askAndDecline = async () => {
         const answer = await ask(kaan, mira);
         const [request] = (await friends(kaan)).requests;
         if (request) await mira.send('delete', `/friend-requests/${request.id}`).expect(204);
         return answer.status;
-      });
-      expect(await first?.()).toBe(204);
-      expect(await second?.()).toBe(204);
-      expect(await third?.()).toBe(204);
-      expect(await fourth?.()).toBe(429);
+      };
+      const statuses: number[] = [];
+      for (let time = 0; time < 4; time++) statuses.push(await askAndDecline());
+      expect(statuses).toEqual([204, 204, 204, 429]);
       expect((await notifications(mira)).items).toEqual([]);
     });
 
@@ -159,7 +158,7 @@ describe('social', () => {
       ]);
       for (const answer of answers) {
         expect(answer.status).toBe(404);
-        expect(answer.body).toEqual(answers[0]?.body);
+        expect(answer.body).toEqual(answers[0].body);
       }
       const server = await createServer(app);
       await server.addMember(kaan);

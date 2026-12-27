@@ -17,7 +17,7 @@ const id = (n: number) => `0000000${n}-0000-7000-8000-000000000000`;
 const message = (n: number, changes: Partial<Message> = {}): Message => ({
   id: id(n),
   serverId: id(0),
-  channelId: id(0),
+  placeId: id(0),
   clientNonce: id(n),
   author: { id: id(9), username: 'a', name: 'A', accentColor: null },
   content: `${n}`,

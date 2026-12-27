@@ -7,6 +7,7 @@ import { Confirm } from '../components/confirm.js';
 import { IconButton } from '../components/icon-button.js';
 import { api } from '../lib/api.js';
 import { cn } from '../lib/cn.js';
+import { openProfile } from '../social/profile.js';
 import { Attachments, LinkPreviews } from './attachments.js';
 import { changeDraft } from './drafts.js';
 import { EmojiPicker } from './emoji-picker.js';
@@ -19,6 +20,8 @@ const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 
 /** What the person may do here. */
 export interface Rights {
   write: boolean;
+  pin: boolean;
+  /** Delete what others wrote. */
   manage: boolean;
 }
 
@@ -92,9 +95,16 @@ export const MessageRow = memo(function MessageRow({
       <div className="col-start-2 min-w-0">
         {!continues && (
           <p className="flex items-baseline gap-2">
-            <span className="truncate font-semibold" title={`@${author.username}`}>
+            <button
+              type="button"
+              className="truncate font-semibold hover:underline"
+              title={`@${author.username}`}
+              onClick={() => {
+                openProfile(author.id);
+              }}
+            >
               {author.name}
-            </span>
+            </button>
             <time
               dateTime={createdAt}
               title={full.format(new Date(createdAt))}
@@ -201,7 +211,7 @@ interface ActionsProps {
 }
 
 function Actions({ message, own, rights, onEdit, onReact }: ActionsProps) {
-  const { id, channelId, pinned } = message;
+  const { id, placeId, pinned } = message;
   const [error, setError] = useState<string | null>(null);
   const pin = useMutation({
     mutationFn: () => api({ method: pinned ? 'DELETE' : 'PUT', path: `/messages/${id}/pin` }),
@@ -212,7 +222,7 @@ function Actions({ message, own, rights, onEdit, onReact }: ActionsProps) {
       setError(reason);
     },
   });
-  if (!rights.write && !rights.manage && !own) return null;
+  if (!rights.write && !rights.pin && !rights.manage && !own) return null;
   return (
     <div className="bg-raised border-line absolute -top-4 right-5 z-10 flex items-center rounded-lg border opacity-0 shadow-lg group-focus-within:opacity-100 group-hover:opacity-100 has-data-[state=open]:opacity-100">
       {error && (
@@ -229,7 +239,7 @@ function Actions({ message, own, rights, onEdit, onReact }: ActionsProps) {
             label="Reply"
             Icon={CornerUpLeft}
             onClick={() => {
-              changeDraft(channelId, () => ({ replyTo: message }));
+              changeDraft(placeId, () => ({ replyTo: message }));
             }}
           />
         </>
@@ -243,7 +253,7 @@ function Actions({ message, own, rights, onEdit, onReact }: ActionsProps) {
           }}
         />
       )}
-      {rights.manage && (
+      {rights.pin && (
         <IconButton
           label={pinned ? 'Unpin' : 'Pin'}
           Icon={pinned ? PinOff : Pin}

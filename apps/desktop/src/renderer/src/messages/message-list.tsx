@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Message } from '@eclipse/shared';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { Avatar } from '../components/avatar.js';
 import { Button } from '../components/button.js';
 import { IconButton } from '../components/icon-button.js';
+import { useBlocked } from '../social/queries.js';
 import { discard, type Outgoing, sendAgain, useOutgoing } from './drafts.js';
 import { Body, MessageRow, type Rights } from './message-row.js';
 import { isAfter, type Timeline } from './timeline.js';
@@ -12,13 +13,13 @@ const TOGETHER_MS = 7 * 60_000;
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' });
 
 interface MessageListProps {
-  channelId: string;
+  placeId: string;
   /** What to show where the history begins. */
   beginning: string;
   timeline: Timeline;
   self: { id: string; name: string; accentColor: string | null };
   rights: Rights;
-  /** Where reading stopped before the channel was opened. */
+  /** Where reading stopped before the place was opened. */
   readUpTo: string | null;
   target: string | null;
   editingId: string | null;
@@ -30,10 +31,11 @@ interface MessageListProps {
 }
 
 export function MessageList(props: MessageListProps) {
-  const { channelId, timeline, self, rights, readUpTo, target, onMore, onAtEnd } = props;
+  const { placeId, timeline, self, rights, readUpTo, target, onMore, onAtEnd } = props;
   const { items } = timeline;
   const scroller = useRef<HTMLDivElement>(null);
-  const outgoing = useOutgoing(channelId);
+  const outgoing = useOutgoing(placeId);
+  const blocked = useBlocked();
 
   useEffect(() => {
     if (!target) return;
@@ -97,16 +99,21 @@ export function MessageList(props: MessageListProps) {
                     New
                   </li>
                 )}
-                <MessageRow
-                  message={message}
-                  selfId={self.id}
-                  rights={rights}
-                  continues={!newDay && message.id !== firstNew && continues(before, message)}
-                  marked={message.id === target}
-                  editing={message.id === props.editingId}
-                  onEdit={props.onEdit}
-                  onJump={props.onJump}
-                />
+                <Unless
+                  blocked={blocked.has(message.author.id) && message.id !== target}
+                  name={message.author.name}
+                >
+                  <MessageRow
+                    message={message}
+                    selfId={self.id}
+                    rights={rights}
+                    continues={!newDay && message.id !== firstNew && continues(before, message)}
+                    marked={message.id === target}
+                    editing={message.id === props.editingId}
+                    onEdit={props.onEdit}
+                    onJump={props.onJump}
+                  />
+                </Unless>
               </Fragment>
             );
           })}
@@ -116,7 +123,7 @@ export function MessageList(props: MessageListProps) {
             {outgoing.map((message) => (
               <OutgoingRow
                 key={message.clientNonce}
-                channelId={channelId}
+                placeId={placeId}
                 message={message}
                 self={self}
               />
@@ -130,6 +137,33 @@ export function MessageList(props: MessageListProps) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Folds away what somebody wrote whom the person has blocked, until they ask for it. */
+function Unless({
+  blocked,
+  name,
+  children,
+}: {
+  blocked: boolean;
+  name: string;
+  children: ReactNode;
+}) {
+  const [shown, setShown] = useState(false);
+  if (!blocked || shown) return children;
+  return (
+    <li className="text-muted px-5 py-1 pl-18">
+      A message from {name}, whom you blocked.{' '}
+      <Button
+        variant="link"
+        onClick={() => {
+          setShown(true);
+        }}
+      >
+        Show it
+      </Button>
+    </li>
   );
 }
 
@@ -157,11 +191,11 @@ function Edge({ onSeen }: { onSeen: (seen: boolean) => void }) {
 }
 
 function OutgoingRow({
-  channelId,
+  placeId,
   message,
   self,
 }: {
-  channelId: string;
+  placeId: string;
   message: Outgoing;
   self: MessageListProps['self'];
 }) {
@@ -183,14 +217,14 @@ function OutgoingRow({
               label="Send again"
               Icon={RotateCcw}
               onClick={() => {
-                sendAgain(channelId, message);
+                sendAgain(placeId, message);
               }}
             />
             <IconButton
               label="Discard"
               Icon={Trash2}
               onClick={() => {
-                discard(channelId, clientNonce);
+                discard(placeId, clientNonce);
               }}
             />
           </div>

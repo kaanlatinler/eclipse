@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react';
-import { type Channel, type Message, searchQuerySchema, type Server } from '@eclipse/shared';
+import { type Channel, type Message, searchQuerySchema } from '@eclipse/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { Button } from '../components/button.js';
@@ -7,6 +7,7 @@ import { Field } from '../components/field.js';
 import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
 import { useSettled } from '../lib/use-settled.js';
+import type { Place, SearchScope } from './place-view.js';
 import { pinsQuery, searchQuery } from './queries.js';
 import { RichText } from './rich-text.js';
 
@@ -43,14 +44,14 @@ function Panel({
   );
 }
 
-export function PinsPanel({ channel, onClose, onOpen }: PanelProps & { channel: Channel }) {
-  const pins = useQuery(pinsQuery(channel.id));
+export function PinsPanel({ place, onClose, onOpen }: PanelProps & { place: Place }) {
+  const pins = useQuery(pinsQuery(place.id));
   return (
     <Panel title="Pinned messages" onClose={onClose}>
       <Loadable query={pins} what="pinned messages">
         {(messages) =>
           messages.length === 0 ? (
-            <p className="text-muted">Nothing is pinned in {channel.name} yet.</p>
+            <p className="text-muted">Nothing is pinned in {place.name} yet.</p>
           ) : (
             <Results messages={messages} onOpen={onOpen} />
           )
@@ -60,15 +61,15 @@ export function PinsPanel({ channel, onClose, onOpen }: PanelProps & { channel: 
   );
 }
 
-export function SearchPanel({ server, onClose, onOpen }: PanelProps & { server: Server }) {
+export function SearchPanel({ scope, onClose, onOpen }: PanelProps & { scope: SearchScope }) {
   const [text, setText] = useState('');
   const { data: q } = searchQuerySchema.shape.q.safeParse(useSettled(text));
-  const found = useInfiniteQuery({ ...searchQuery(server.id, q ?? ''), enabled: q !== undefined });
+  const found = useInfiniteQuery({ ...searchQuery(scope.path, q ?? ''), enabled: q !== undefined });
   const messages = found.data?.pages.flatMap(({ items }) => items) ?? [];
   return (
     <Panel title="Search" onClose={onClose}>
       <Field
-        label={`Messages in ${server.name}`}
+        label={`Messages in ${scope.name}`}
         type="search"
         autoFocus
         value={text}
@@ -82,7 +83,11 @@ export function SearchPanel({ server, onClose, onOpen }: PanelProps & { server: 
       {q && found.isSuccess && messages.length === 0 && (
         <p className="text-muted">No message has these words.</p>
       )}
-      <Results messages={messages} channels={server.channels} onOpen={onOpen} />
+      <Results
+        messages={messages}
+        {...(scope.channels && { channels: scope.channels })}
+        onOpen={onOpen}
+      />
       {found.hasNextPage && (
         <Button
           variant="quiet"
@@ -109,8 +114,8 @@ function Results({
   return (
     <ul className="space-y-2">
       {messages.map((message) => {
-        const { id, author, createdAt, channelId, content, attachments } = message;
-        const channel = channels?.find((entry) => entry.id === channelId);
+        const { id, author, createdAt, placeId, content, attachments } = message;
+        const channel = channels?.find((entry) => entry.id === placeId);
         return (
           <li key={id} className="bg-penumbra rounded-lg p-3">
             <p className="flex items-baseline justify-between gap-2">

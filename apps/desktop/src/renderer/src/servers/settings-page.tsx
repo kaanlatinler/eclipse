@@ -5,11 +5,15 @@ import { Dialog } from '../components/dialog.js';
 import { Field } from '../components/field.js';
 import { Form } from '../components/form.js';
 import { useForm } from '../lib/use-form.js';
+import { NotifyAbout } from '../social/notify-about.js';
 import { change, serverPath } from './queries.js';
 
 export function SettingsPage({ server, isOwner }: { server: Server; isOwner: boolean }) {
   return (
     <>
+      <div className="mb-8">
+        <NotifyAbout kind="SERVER" targetId={server.id} />
+      </div>
       {server.permissions.includes('MANAGE_SERVER') && <Details server={server} />}
       <div className="border-line mt-8 border-t pt-8 first:mt-0 first:border-0 first:pt-0">
         {isOwner ? (

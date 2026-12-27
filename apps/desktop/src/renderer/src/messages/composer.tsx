@@ -1,11 +1,11 @@
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import {
-  type Channel,
   FILE_TYPES,
   MAX_ATTACHMENTS,
   MAX_MESSAGE_LENGTH,
   type Member,
   type Message,
+  type Person,
 } from '@eclipse/shared';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
@@ -23,6 +23,7 @@ import {
   sendDraft,
   useDraft,
 } from './drafts.js';
+import type { Place } from './place-view.js';
 import { EmojiPicker } from './emoji-picker.js';
 
 const TYPING_EVERY_MS = 4_000;
@@ -33,35 +34,34 @@ const ACCEPT = Object.values(FILE_TYPES)
   .join(',');
 
 interface ComposerProps {
-  serverId: string;
-  channel: Channel;
+  place: Place;
   /** For the arrow key that goes back to the last own message. */
   onEditLast: () => void;
 }
 
-export function Composer({ serverId, channel, onEditLast }: ComposerProps) {
-  const { id: channelId, name, permissions } = channel;
-  const { text, replyTo, files } = useDraft(channelId);
+export function Composer({ place, onEditLast }: ComposerProps) {
+  const { id: placeId, name, rights } = place;
+  const { text, replyTo, files } = useDraft(placeId);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const typing = useTypingReport(channelId);
+  const typing = useTypingReport(placeId);
   const [cursor, setCursor] = useState(0);
-  const mention = useMentionSearch(serverId, text, cursor);
+  const mention = useMentionSearch(place.people, text, cursor);
 
   useEffect(() => {
     input.current?.focus();
-  }, [channelId, replyTo]);
+  }, [placeId, replyTo]);
 
-  const canAttach = permissions.includes('ATTACH_FILES');
+  const canAttach = rights.attach;
   const waiting = files.some(({ attachment }) => !attachment);
   const canSend = (text.trim() !== '' || files.length > 0) && !waiting;
 
   const send = () => {
-    sendDraft(channelId);
+    sendDraft(placeId);
     typing.reset();
   };
   const write = (next: string, position: number) => {
-    changeDraft(channelId, () => ({ text: next.slice(0, MAX_MESSAGE_LENGTH) }));
+    changeDraft(placeId, () => ({ text: next.slice(0, MAX_MESSAGE_LENGTH) }));
     setCursor(position);
     requestAnimationFrame(() => {
       input.current?.focus();
@@ -110,14 +110,14 @@ export function Composer({ serverId, channel, onEditLast }: ComposerProps) {
       event.preventDefault();
       onEditLast();
     } else if (event.key === 'Escape' && replyTo) {
-      changeDraft(channelId, () => ({ replyTo: null }));
+      changeDraft(placeId, () => ({ replyTo: null }));
     }
   };
   const onPaste = (event: ClipboardEvent) => {
     const pasted = [...event.clipboardData.files];
     if (pasted.length === 0 || !canAttach) return;
     event.preventDefault();
-    addFiles(channelId, pasted, MAX_ATTACHMENTS);
+    addFiles(placeId, pasted, MAX_ATTACHMENTS);
   };
 
   return (
@@ -128,7 +128,7 @@ export function Composer({ serverId, channel, onEditLast }: ComposerProps) {
           <Replying
             to={replyTo}
             onCancel={() => {
-              changeDraft(channelId, () => ({ replyTo: null }));
+              changeDraft(placeId, () => ({ replyTo: null }));
             }}
           />
         )}
@@ -139,7 +139,7 @@ export function Composer({ serverId, channel, onEditLast }: ComposerProps) {
                 key={file.key}
                 file={file}
                 onRemove={() => {
-                  removeFile(channelId, file.key);
+                  removeFile(placeId, file.key);
                 }}
               />
             ))}
@@ -163,7 +163,7 @@ export function Composer({ serverId, channel, onEditLast }: ComposerProps) {
                 accept={ACCEPT}
                 aria-label="Files"
                 onChange={({ target }) => {
-                  addFiles(channelId, [...(target.files ?? [])], MAX_ATTACHMENTS);
+                  addFiles(placeId, [...(target.files ?? [])], MAX_ATTACHMENTS);
                   target.value = '';
                 }}
               />
@@ -182,7 +182,7 @@ export function Composer({ serverId, channel, onEditLast }: ComposerProps) {
                 'aria-activedescendant': `${mention.listId}-${mention.index}`,
               })}
             onChange={({ target }) => {
-              changeDraft(channelId, () => ({ text: target.value }));
+              changeDraft(placeId, () => ({ text: target.value }));
               setCursor(target.selectionStart);
               if (target.value.trim() !== '') typing.report();
             }}
@@ -246,14 +246,18 @@ interface MentionSearch {
   listId: string;
   /** Where the @ is. */
   start: number;
-  options: Member[];
+  options: Person[];
   index: number;
   setIndex: (index: number) => void;
   dismiss: () => void;
 }
 
-/** Finds members while somebody writes an @ and the beginning of a name. */
-function useMentionSearch(serverId: string, text: string, cursor: number): MentionSearch | null {
+/** Finds people while somebody writes an @ and the beginning of a name. */
+function useMentionSearch(
+  people: Place['people'],
+  text: string,
+  cursor: number,
+): MentionSearch | null {
   const listId = useId();
   const [choice, setChoice] = useState({ term: '', index: 0 });
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -262,15 +266,23 @@ function useMentionSearch(serverId: string, text: string, cursor: number): Menti
   const start = cursor - (term?.length ?? 0) - 1;
   const active = term !== undefined && dismissed !== `${start}`;
   const members = useInfiniteQuery({
-    ...membersQuery(serverId, term ?? ''),
-    enabled: active,
+    ...membersQuery('serverId' in people ? people.serverId : '', term ?? ''),
+    enabled: active && 'serverId' in people,
     placeholderData: (previous) => previous,
   });
   if (!active) return null;
+  const options =
+    'serverId' in people
+      ? (members.data?.pages[0]?.items.map(toPerson) ?? [])
+      : people.filter(
+          ({ username, name }) => username.startsWith(term) || name.toLowerCase().startsWith(term),
+        );
+  // Nothing left to complete, so Enter sends.
+  if (options.length === 1 && options[0]?.username === term) return null;
   return {
     listId,
     start,
-    options: members.data?.pages[0]?.items.slice(0, SUGGESTIONS) ?? [],
+    options: options.slice(0, SUGGESTIONS),
     index: choice.term === term ? choice.index : 0,
     setIndex: (index) => {
       setChoice({ term, index });
@@ -280,6 +292,13 @@ function useMentionSearch(serverId: string, text: string, cursor: number): Menti
     },
   };
 }
+
+const toPerson = ({ userId, username, displayName, nickname, accentColor }: Member): Person => ({
+  id: userId,
+  username,
+  name: nickname ?? displayName,
+  accentColor,
+});
 
 function Suggestions({
   listId,
@@ -291,12 +310,12 @@ function Suggestions({
     <ul
       id={listId}
       role="listbox"
-      aria-label="Members"
+      aria-label="People to mention"
       className="bg-raised border-line absolute bottom-full left-5 z-10 mb-2 w-72 rounded-xl border p-1.5 shadow-2xl"
     >
-      {options.map(({ userId, username, displayName, nickname, accentColor }, position) => (
+      {options.map(({ id, username, name, accentColor }, position) => (
         <li
-          key={userId}
+          key={id}
           id={`${listId}-${position}`}
           role="option"
           aria-selected={position === index}
@@ -310,12 +329,8 @@ function Suggestions({
             position === index && 'bg-line',
           )}
         >
-          <Avatar
-            name={nickname ?? displayName}
-            color={accentColor}
-            className="bg-penumbra size-7 text-xs"
-          />
-          <span className="truncate font-medium">{nickname ?? displayName}</span>
+          <Avatar name={name} color={accentColor} className="bg-penumbra size-7 text-xs" />
+          <span className="truncate font-medium">{name}</span>
           <span className="text-muted truncate text-xs">@{username}</span>
         </li>
       ))}
@@ -323,12 +338,12 @@ function Suggestions({
   );
 }
 
-function useTypingReport(channelId: string): { report: () => void; reset: () => void } {
+function useTypingReport(placeId: string): { report: () => void; reset: () => void } {
   const last = useRef(0);
   const report = () => {
     if (Date.now() - last.current < TYPING_EVERY_MS) return;
     last.current = Date.now();
-    api({ method: 'POST', path: `/channels/${channelId}/typing` }).catch((error: unknown) => {
+    api({ method: 'POST', path: `/places/${placeId}/typing` }).catch((error: unknown) => {
       // Nobody misses it, and sending itself reports real problems.
       console.debug('Could not tell others about typing:', error);
     });

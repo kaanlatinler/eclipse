@@ -1,15 +1,26 @@
-import { useEffect, useState } from 'react';
-import type { SelfUser } from '@eclipse/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import type { SelfUser, UnreadPlace } from '@eclipse/shared';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Avatar } from '../components/avatar.js';
 import { Badge } from '../components/badge.js';
+import { EclipseMark } from '../components/eclipse-mark.js';
 import { Loadable } from '../components/loadable.js';
 import { cn } from '../lib/cn.js';
 import { startLive, useLive } from '../lib/live.js';
+import { go, useNavigation } from '../lib/navigation.js';
 import { unreadQuery } from '../messages/queries.js';
 import { AddServer, NoServers } from '../servers/add-server.js';
 import { serversQuery } from '../servers/queries.js';
 import { ServerScreen } from '../servers/server-screen.js';
+import { HomeScreen } from '../social/home-screen.js';
+import { ProfileDialog } from '../social/profile.js';
+import {
+  friendsQuery,
+  levelsQuery,
+  notificationsQuery,
+  settingsQuery,
+  useMuted,
+} from '../social/queries.js';
 import { AccountScreen } from './account-screen.js';
 
 interface ShellProps {
@@ -19,27 +30,64 @@ interface ShellProps {
 
 /** The frame around everything for somebody who is signed in. */
 export function Shell({ self, staysSignedIn }: ShellProps) {
-  const [place, setPlace] = useState<{ account: true } | { serverId: string } | null>(null);
+  const { at, visit } = useNavigation();
   const servers = useQuery(serversQuery);
-  const { data: unread = [] } = useQuery(unreadQuery);
+  // Needed from the start: they decide what may interrupt the person.
+  useQuery(settingsQuery);
+  useQuery(levelsQuery);
+  const { data: people } = useQuery(friendsQuery);
   const offline = useLive(({ connected }) => connected === false);
   const { id: selfId } = self;
   useEffect(() => startLive(selfId), [selfId]);
-  const inAccount = place !== null && 'account' in place;
-  const chosen = place !== null && 'serverId' in place ? place.serverId : null;
+  const { data: unread = [] } = useQuery(unreadQuery);
+  const notifications = useInfiniteQuery(notificationsQuery).data?.pages[0]?.unread ?? 0;
+  const isMuted = useMuted();
+  const loud = unread.filter((entry) => !isMuted(entry));
+  const count = (entries: UnreadPlace[]) => entries.reduce((sum, entry) => sum + entry.mentions, 0);
+  const between = count(loud.filter(({ serverId }) => serverId === null));
+  const requests = people?.requests.filter(({ incoming }) => incoming).length ?? 0;
+  const atHome = Math.min(100, between + Math.max(notifications, requests));
+  const home = at !== null && at.to !== 'account' && at.to !== 'server' ? at : null;
+  const inAccount = at?.to === 'account';
+  const chosen = at?.to === 'server' ? at : null;
   // The chosen server may be gone: deleted, or left.
-  const serverId = (servers.data?.find(({ id }) => id === chosen) ?? servers.data?.[0])?.id;
+  const serverId = (servers.data?.find(({ id }) => id === chosen?.id) ?? servers.data?.[0])?.id;
+  const arrival =
+    chosen?.channelId && chosen.id === serverId
+      ? { channelId: chosen.channelId, ...(chosen.messageId && { messageId: chosen.messageId }) }
+      : null;
   const open = (id: string) => {
-    setPlace({ serverId: id });
+    go({ to: 'server', id });
   };
   return (
     <div className="grid h-screen grid-cols-[4.5rem_minmax(0,1fr)]">
       <nav aria-label="Servers" className="flex min-h-0 flex-col items-center py-4">
+        <div className="border-line relative mb-3 border-b pb-3">
+          <button
+            type="button"
+            aria-label={atHome > 0 ? `Home, ${atHome} new` : 'Home'}
+            title="Home"
+            aria-current={home ? 'page' : undefined}
+            onClick={() => {
+              go({ to: 'friends' });
+            }}
+            className={cn(
+              'bg-penumbra grid size-12 place-items-center rounded-full border-2 border-transparent transition-colors',
+              home ? 'border-violet' : 'hover:border-line',
+            )}
+          >
+            <EclipseMark phase="approaching" className="w-9" />
+          </button>
+          <Badge
+            count={atHome}
+            shown={atHome > 0}
+            className="outline-umbra absolute right-0 bottom-3 outline-3"
+          />
+        </div>
         <ul className="flex min-h-0 flex-col gap-3 overflow-y-auto px-3">
           {servers.data?.map(({ id, name }) => {
-            const current = !inAccount && id === serverId;
-            const news = unread.filter((entry) => entry.serverId === id);
-            const mentions = news.reduce((sum, entry) => sum + entry.mentions, 0);
+            const current = !inAccount && !home && id === serverId;
+            const news = loud.filter((entry) => entry.serverId === id);
             return (
               <li key={id} className="relative">
                 <button
@@ -58,7 +106,7 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
                   <Avatar name={name} className="size-11" />
                 </button>
                 <Badge
-                  count={mentions}
+                  count={count(news)}
                   shown={news.length > 0}
                   className="outline-umbra absolute right-0 bottom-0 outline-3"
                 />
@@ -75,7 +123,7 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
           title="Your account"
           aria-current={inAccount ? 'page' : undefined}
           onClick={() => {
-            setPlace({ account: true });
+            go({ to: 'account' });
           }}
           className={cn(
             'mt-auto rounded-full border-2 border-transparent',
@@ -96,11 +144,18 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
         )}
         {inAccount ? (
           <AccountScreen self={self} staysSignedIn={staysSignedIn} />
+        ) : home ? (
+          <HomeScreen at={home} self={self} />
         ) : (
           <Loadable query={servers} what="your servers">
             {() =>
               serverId ? (
-                <ServerScreen key={serverId} serverId={serverId} self={self} />
+                <ServerScreen
+                  key={arrival ? `${serverId} ${visit}` : serverId}
+                  serverId={serverId}
+                  self={self}
+                  arrival={arrival}
+                />
               ) : (
                 <NoServers onAdded={open} />
               )
@@ -108,6 +163,7 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
           </Loadable>
         )}
       </main>
+      <ProfileDialog />
     </div>
   );
 }

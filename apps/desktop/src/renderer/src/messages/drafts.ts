@@ -39,30 +39,29 @@ export interface Outgoing {
 const EMPTY: Draft = { text: '', replyTo: null, files: [] };
 const NONE: Outgoing[] = [];
 
-/** Messages of one channel go out one after another, or they could arrive in another order. */
+/** Messages of one place go out one after another, or they could arrive in another order. */
 const queues = new Map<string, Promise<void>>();
 
-/** What somebody is writing, by channel. Lives here so that it survives a look elsewhere. */
+/** What somebody is writing, by place. Lives here so that it survives a look elsewhere. */
 export const useDrafts = create<{
   drafts: Record<string, Draft>;
   outgoing: Record<string, Outgoing[]>;
 }>(() => ({ drafts: {}, outgoing: {} }));
 
-export const useDraft = (channelId: string) =>
-  useDrafts(({ drafts }) => drafts[channelId] ?? EMPTY);
-export const useOutgoing = (channelId: string) =>
-  useDrafts(({ outgoing }) => outgoing[channelId] ?? NONE);
+export const useDraft = (placeId: string) => useDrafts(({ drafts }) => drafts[placeId] ?? EMPTY);
+export const useOutgoing = (placeId: string) =>
+  useDrafts(({ outgoing }) => outgoing[placeId] ?? NONE);
 
-export function changeDraft(channelId: string, change: (draft: Draft) => Partial<Draft>): void {
+export function changeDraft(placeId: string, change: (draft: Draft) => Partial<Draft>): void {
   useDrafts.setState(({ drafts }) => {
-    const draft = drafts[channelId] ?? EMPTY;
-    return { drafts: { ...drafts, [channelId]: { ...draft, ...change(draft) } } };
+    const draft = drafts[placeId] ?? EMPTY;
+    return { drafts: { ...drafts, [placeId]: { ...draft, ...change(draft) } } };
   });
 }
 
-function changeOutgoing(channelId: string, change: (list: Outgoing[]) => Outgoing[]): void {
+function changeOutgoing(placeId: string, change: (list: Outgoing[]) => Outgoing[]): void {
   useDrafts.setState(({ outgoing }) => ({
-    outgoing: { ...outgoing, [channelId]: change(outgoing[channelId] ?? NONE) },
+    outgoing: { ...outgoing, [placeId]: change(outgoing[placeId] ?? NONE) },
   }));
 }
 
@@ -73,8 +72,8 @@ export function forgetDrafts(): void {
 
 // Sending
 
-export function sendDraft(channelId: string): void {
-  const { text, replyTo, files } = useDrafts.getState().drafts[channelId] ?? EMPTY;
+export function sendDraft(placeId: string): void {
+  const { text, replyTo, files } = useDrafts.getState().drafts[placeId] ?? EMPTY;
   const attachments = files.flatMap(({ attachment }) => (attachment ? [attachment] : []));
   const message: Outgoing = {
     clientNonce: crypto.randomUUID(),
@@ -83,42 +82,42 @@ export function sendDraft(channelId: string): void {
     attachments,
     error: null,
   };
-  changeDraft(channelId, () => EMPTY);
-  changeOutgoing(channelId, (list) => [...list, message]);
-  enqueue(channelId, message);
+  changeDraft(placeId, () => EMPTY);
+  changeOutgoing(placeId, (list) => [...list, message]);
+  enqueue(placeId, message);
 }
 
 /** With the same nonce: if the first attempt did arrive, this finds that message. */
-export function sendAgain(channelId: string, message: Outgoing): void {
-  changeOutgoing(channelId, (list) =>
+export function sendAgain(placeId: string, message: Outgoing): void {
+  changeOutgoing(placeId, (list) =>
     list.map((other) =>
       other.clientNonce === message.clientNonce ? { ...other, error: null } : other,
     ),
   );
-  enqueue(channelId, message);
+  enqueue(placeId, message);
 }
 
-export function discard(channelId: string, clientNonce: string): void {
-  changeOutgoing(channelId, (list) => list.filter((other) => other.clientNonce !== clientNonce));
+export function discard(placeId: string, clientNonce: string): void {
+  changeOutgoing(placeId, (list) => list.filter((other) => other.clientNonce !== clientNonce));
 }
 
-function enqueue(channelId: string, message: Outgoing): void {
+function enqueue(placeId: string, message: Outgoing): void {
   const visit = currentVisit();
-  const before = queues.get(channelId) ?? Promise.resolve();
+  const before = queues.get(placeId) ?? Promise.resolve();
   queues.set(
-    channelId,
+    placeId,
     before.then(async () => {
-      if (currentVisit() === visit) await deliver(channelId, message);
+      if (currentVisit() === visit) await deliver(placeId, message);
     }),
   );
 }
 
-async function deliver(channelId: string, message: Outgoing): Promise<void> {
+async function deliver(placeId: string, message: Outgoing): Promise<void> {
   const { clientNonce, content, replyTo, attachments } = message;
   try {
     const sent = await api({
       method: 'POST',
-      path: `/channels/${channelId}/messages`,
+      path: `/places/${placeId}/messages`,
       schema: messageSchema,
       body: {
         clientNonce,
@@ -127,12 +126,12 @@ async function deliver(channelId: string, message: Outgoing): Promise<void> {
         attachmentIds: attachments.map(({ id }) => id),
       },
     });
-    changeTimeline(channelId, (timeline) => insert(timeline, sent));
-    discard(channelId, clientNonce);
+    changeTimeline(placeId, (timeline) => insert(timeline, sent));
+    discard(placeId, clientNonce);
   } catch (error) {
     if (!(error instanceof ApiError)) console.error('Sending a message failed:', error);
     const reason = error instanceof ApiError ? error.message : 'Something went wrong.';
-    changeOutgoing(channelId, (list) =>
+    changeOutgoing(placeId, (list) =>
       list.map((other) =>
         other.clientNonce === clientNonce ? { ...other, error: reason } : other,
       ),
@@ -142,19 +141,19 @@ async function deliver(channelId: string, message: Outgoing): Promise<void> {
 
 // Files
 
-export function addFiles(channelId: string, files: File[], most: number): void {
-  const present = useDrafts.getState().drafts[channelId]?.files.length ?? 0;
+export function addFiles(placeId: string, files: File[], most: number): void {
+  const present = useDrafts.getState().drafts[placeId]?.files.length ?? 0;
   for (const file of files.slice(0, Math.max(0, most - present))) {
     const key = crypto.randomUUID();
     const entry = { key, name: file.name, size: file.size, attachment: null, error: null };
-    changeDraft(channelId, (draft) => ({ files: [...draft.files, entry] }));
+    changeDraft(placeId, (draft) => ({ files: [...draft.files, entry] }));
     upload(file).then(
       (attachment) => {
-        changeFile(channelId, key, { attachment });
+        changeFile(placeId, key, { attachment });
       },
       (error: unknown) => {
         if (!(error instanceof ApiError)) console.error('Uploading a file failed:', error);
-        changeFile(channelId, key, {
+        changeFile(placeId, key, {
           error: error instanceof ApiError ? error.message : 'The upload was interrupted.',
         });
       },
@@ -163,12 +162,12 @@ export function addFiles(channelId: string, files: File[], most: number): void {
 }
 
 /** Files that were uploaded but not sent disappear from the server by themselves in a day. */
-export function removeFile(channelId: string, key: string): void {
-  changeDraft(channelId, ({ files }) => ({ files: files.filter((file) => file.key !== key) }));
+export function removeFile(placeId: string, key: string): void {
+  changeDraft(placeId, ({ files }) => ({ files: files.filter((file) => file.key !== key) }));
 }
 
-function changeFile(channelId: string, key: string, change: Partial<DraftFile>): void {
-  changeDraft(channelId, ({ files }) => ({
+function changeFile(placeId: string, key: string, change: Partial<DraftFile>): void {
+  changeDraft(placeId, ({ files }) => ({
     files: files.map((file) => (file.key === key ? { ...file, ...change } : file)),
   }));
 }

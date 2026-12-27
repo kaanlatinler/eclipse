@@ -276,8 +276,9 @@ export class RealtimeGateway implements RealtimeConnections, OnModuleInit, OnMod
         return;
       }
       await this.setAllRooms(socket);
-      if (socket.disconnected) return;
       await this.presence.connected(auth.userId, socket.id);
+      // The connection may have ended meanwhile, before presence knew it.
+      if (!socket.connected) await this.presence.disconnected(socket.id);
       socket.emit('ready' satisfies ServerEvent, {});
     });
   }
