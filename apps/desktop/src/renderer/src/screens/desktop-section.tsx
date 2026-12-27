@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ChangeDesktopSettings, DesktopSettings } from '../../../shared/desktop.js';
-import type { AppInfo } from '../../../shared/ipc.js';
+import type { AppInfo, UpdateState } from '../../../shared/ipc.js';
 import { Button } from '../components/button.js';
 import { Loadable } from '../components/loadable.js';
 import { Section } from '../components/section.js';
 import { Checkbox } from '../components/select.js';
+import { updateQuery } from '../lib/update.js';
 
 const settingsQuery = {
   queryKey: ['desktop-settings'],
@@ -80,11 +81,45 @@ export function DesktopSection({ info }: { info: AppInfo }) {
                 Your choice was not saved.
               </p>
             )}
-            <p className="text-muted select-text">Eclipse {info.version}</p>
+            <Version version={info.version} />
           </div>
         )}
       </Loadable>
     </Section>
+  );
+}
+
+const UPDATE_TEXT: Record<UpdateState['status'], (version: string) => string> = {
+  UNAVAILABLE: () => 'This copy does not update itself.',
+  CURRENT: () => 'This is the newest version.',
+  CHECKING: () => 'Looking for a new version.',
+  LOADING: (version) => `Version ${version} is being loaded.`,
+  READY: (version) => `Version ${version} is ready. It is installed when you quit.`,
+  FAILED: () => 'Looking for a new version did not work.',
+};
+
+function Version({ version }: { version: string }) {
+  const { data: update } = useQuery(updateQuery);
+  const canCheck = update?.status === 'CURRENT' || update?.status === 'FAILED';
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <p className="font-medium select-text">Eclipse {version}</p>
+        {update && (
+          <p role="status" className="text-muted">
+            {UPDATE_TEXT[update.status](update.version ?? '')}
+          </p>
+        )}
+      </div>
+      {canCheck && (
+        <Button variant="quiet" onClick={() => void window.eclipse.checkForUpdates()}>
+          Check now
+        </Button>
+      )}
+      {update?.status === 'READY' && (
+        <Button onClick={() => void window.eclipse.installUpdate()}>Restart now</Button>
+      )}
+    </div>
   );
 }
 

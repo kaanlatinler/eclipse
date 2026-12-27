@@ -24,6 +24,9 @@ export default defineConfig({
       __ECLIPSE_MEDIA_URL__: JSON.stringify(
         address('ECLIPSE_MEDIA_URL', 'ws://127.0.0.1:7880').href.replace(/\/+$/, ''),
       ),
+      __ECLIPSE_UPDATE_URL__: JSON.stringify(
+        process.env['ECLIPSE_UPDATE_URL'] ? address('ECLIPSE_UPDATE_URL', '').href : null,
+      ),
     },
     build: { externalizeDeps: false },
   },

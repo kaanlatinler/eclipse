@@ -5,6 +5,7 @@ import {
   IpcChannel,
   MUTE_PRESSED,
   NOTIFICATION_CLICKED,
+  UPDATE_CHANGED,
 } from '../shared/ipc.js';
 
 const bridge: EclipseBridge = {
@@ -32,6 +33,14 @@ const bridge: EclipseBridge = {
   },
   onMutePressed: (callback) => {
     ipcRenderer.on(MUTE_PRESSED, () => {
+      callback();
+    });
+  },
+  getUpdateState: () => ipcRenderer.invoke(IpcChannel.getUpdateState),
+  checkForUpdates: () => ipcRenderer.invoke(IpcChannel.checkForUpdates),
+  installUpdate: () => ipcRenderer.invoke(IpcChannel.installUpdate),
+  onUpdateChanged: (callback) => {
+    ipcRenderer.on(UPDATE_CHANGED, () => {
       callback();
     });
   },

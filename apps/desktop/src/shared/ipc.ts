@@ -19,6 +19,13 @@ export interface DesktopNotification {
   silent: boolean;
 }
 
+export interface UpdateState {
+  /** `UNAVAILABLE` for a copy that is not installed, or was built without a place for updates. */
+  status: 'UNAVAILABLE' | 'CURRENT' | 'CHECKING' | 'LOADING' | 'READY' | 'FAILED';
+  /** The new one, once it is known. */
+  version: string | null;
+}
+
 /** Something that can be shared in a call. */
 export interface ScreenSource {
   id: string;
@@ -52,6 +59,12 @@ export interface EclipseBridge {
   onInvitation(callback: () => void): void;
   /** Calls back when the shortcut for muting was pressed, in any program. */
   onMutePressed(callback: () => void): void;
+  getUpdateState(): Promise<UpdateState>;
+  checkForUpdates(): Promise<UpdateState>;
+  /** Restarts with the version that is ready. Does nothing if none is. */
+  installUpdate(): Promise<void>;
+  /** Calls back when the state has changed. */
+  onUpdateChanged(callback: () => void): void;
   /** What can be shared now. Each call replaces what was on offer before. */
   listScreens(): Promise<ScreenSource[]>;
   /** Allows one capture of something on offer. False if it no longer is. */
@@ -74,9 +87,13 @@ export const IpcChannel = {
   changeDesktopSettings: 'desktop:change-settings',
   setUnread: 'desktop:set-unread',
   takeInvitation: 'desktop:take-invitation',
+  getUpdateState: 'updates:get-state',
+  checkForUpdates: 'updates:check',
+  installUpdate: 'updates:install',
 } as const;
 
 /** What the main process sends by itself. */
 export const NOTIFICATION_CLICKED = 'notifications:clicked';
 export const INVITATION_ARRIVED = 'desktop:invitation-arrived';
+export const UPDATE_CHANGED = 'updates:changed';
 export const MUTE_PRESSED = 'desktop:mute-pressed';

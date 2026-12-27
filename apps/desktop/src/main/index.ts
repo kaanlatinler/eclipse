@@ -13,6 +13,8 @@ import { SessionStore } from './session-store.js';
 import { HIDDEN } from './start-at-login.js';
 import { systemCipher } from './system-cipher.js';
 import { MainWindow } from './window.js';
+import { UPDATE_CHANGED } from '../shared/ipc.js';
+import { Updates } from './updates.js';
 import { LINK_PROTOCOL } from '../shared/desktop.js';
 
 // Only a development run may load the interface from a server.
@@ -53,7 +55,10 @@ function start(): void {
   desktop = new Desktop(preferences, window);
   desktop.openLink([...earlyLinks, ...process.argv]);
   if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_PROTOCOL);
-  registerIpc({ auth, desktop, staysSignedIn: () => store.persists(), devUrl });
+  const updates = new Updates(() => {
+    window.contents?.send(UPDATE_CHANGED);
+  });
+  registerIpc({ auth, desktop, updates, staysSignedIn: () => store.persists(), devUrl });
   window.open({ hidden: process.argv.includes(HIDDEN) });
   app.on('activate', () => {
     window.show();

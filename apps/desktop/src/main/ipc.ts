@@ -9,6 +9,7 @@ import type { Desktop } from './desktop.js';
 import { chooseScreen, listScreens } from './media.js';
 import { closeNotifications, showNotification } from './notifications.js';
 import { isTrustedSender } from './security.js';
+import type { Updates } from './updates.js';
 
 const storageUrl = z.url().refine((url) => new URL(url).href.startsWith(STORAGE_URL));
 
@@ -22,11 +23,12 @@ const notificationSchema = z.strictObject({
 export interface IpcOptions {
   auth: Auth;
   desktop: Desktop;
+  updates: Updates;
   staysSignedIn: () => Promise<boolean>;
   devUrl: string | undefined;
 }
 
-export function registerIpc({ auth, desktop, staysSignedIn, devUrl }: IpcOptions): void {
+export function registerIpc({ auth, desktop, updates, staysSignedIn, devUrl }: IpcOptions): void {
   /** Answers only the app's own interface, and only with arguments that match the schema. */
   function handle<Name extends keyof typeof IpcChannel, Args extends z.ZodTuple>(
     name: Name,
@@ -72,6 +74,12 @@ export function registerIpc({ auth, desktop, staysSignedIn, devUrl }: IpcOptions
     return Promise.resolve();
   });
   handle('takeInvitation', z.tuple([]), () => Promise.resolve(desktop.takeInvitation()));
+  handle('getUpdateState', z.tuple([]), () => Promise.resolve(updates.state));
+  handle('checkForUpdates', z.tuple([]), () => Promise.resolve(updates.check()));
+  handle('installUpdate', z.tuple([]), () => {
+    updates.install();
+    return Promise.resolve();
+  });
   handle('listScreens', z.tuple([]), () => listScreens());
   handle('chooseScreen', z.tuple([z.string().max(200)]), (id) => Promise.resolve(chooseScreen(id)));
   // Asks where to save, like every download.
