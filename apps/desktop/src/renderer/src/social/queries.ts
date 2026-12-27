@@ -17,27 +17,43 @@ import {
 import { infiniteQueryOptions, queryOptions, useQuery } from '@tanstack/react-query';
 import type { z } from 'zod';
 import { api } from '../lib/api.js';
+import { changeLive, readLive } from '../lib/live-data.js';
 import { queryClient } from '../lib/query-client.js';
 
 export const friendsQuery = queryOptions({
   queryKey: ['friends'],
-  queryFn: ({ signal }) => api({ method: 'GET', path: '/friends', schema: friendsSchema, signal }),
+  queryFn: ({ signal, queryKey }) =>
+    readLive(queryKey, () =>
+      api({ method: 'GET', path: '/friends', schema: friendsSchema, signal }),
+    ),
   staleTime: Infinity,
 });
 
 export const conversationsQuery = queryOptions({
   queryKey: ['conversations'],
-  queryFn: async ({ signal }) =>
-    (await api({ method: 'GET', path: '/conversations', schema: conversationListSchema, signal }))
-      .conversations,
+  queryFn: ({ signal, queryKey }) =>
+    readLive(
+      queryKey,
+      async () =>
+        (
+          await api({
+            method: 'GET',
+            path: '/conversations',
+            schema: conversationListSchema,
+            signal,
+          })
+        ).conversations,
+    ),
   staleTime: Infinity,
 });
 
 export const userQuery = (userId: string) =>
   queryOptions({
     queryKey: ['user', userId],
-    queryFn: ({ signal }) =>
-      api({ method: 'GET', path: `/users/${userId}`, schema: userSchema, signal }),
+    queryFn: ({ signal, queryKey }) =>
+      readLive(queryKey, () =>
+        api({ method: 'GET', path: `/users/${userId}`, schema: userSchema, signal }),
+      ),
     staleTime: 0,
   });
 
@@ -135,33 +151,35 @@ export function forgetRefresh(): void {
 export function setPresence(userId: string, presence: Presence): void {
   const change = <Entry extends Contact>(contact: Entry): Entry =>
     contact.id === userId ? { ...contact, presence } : contact;
-  queryClient.setQueryData(
-    friendsQuery.queryKey,
-    (current) => current && { ...current, friends: current.friends.map(change) },
+  changeLive<z.output<typeof friendsSchema>>(friendsQuery.queryKey, (current) => ({
+    ...current,
+    friends: current.friends.map(change),
+  }));
+  changeLive<Conversation[]>(conversationsQuery.queryKey, (current) =>
+    current.map((entry) => ({ ...entry, members: entry.members.map(change) })),
   );
-  queryClient.setQueryData(conversationsQuery.queryKey, (current) =>
-    current?.map((entry) => ({ ...entry, members: entry.members.map(change) })),
-  );
-  queryClient.setQueryData(userQuery(userId).queryKey, (current) => current && change(current));
+  changeLive<z.output<typeof userSchema>>(userQuery(userId).queryKey, change);
 }
 
 /** Puts a conversation with a new message on top. */
 export function moveUp(conversationId: string, at: string): void {
-  const known = queryClient.getQueryData(conversationsQuery.queryKey);
-  const entry = known?.find(({ id }) => id === conversationId);
-  if (!known || !entry) {
-    void queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey });
-    return;
+  const { queryKey } = conversationsQuery;
+  const known = queryClient.getQueryData(queryKey);
+  changeLive<Conversation[]>(queryKey, (current) => {
+    const entry = current.find(({ id }) => id === conversationId);
+    if (!entry) return current;
+    return [{ ...entry, lastMessageAt: at }, ...current.filter((other) => other !== entry)];
+  });
+  if (!known?.some(({ id }) => id === conversationId)) {
+    void queryClient.invalidateQueries({ queryKey });
   }
-  queryClient.setQueryData(conversationsQuery.queryKey, [
-    { ...entry, lastMessageAt: at },
-    ...known.filter((other) => other !== entry),
-  ]);
 }
 
 /** Adds a conversation the person just opened or changed. */
 export function keepConversation(conversation: z.output<typeof conversationSchema>): void {
-  queryClient.setQueryData(conversationsQuery.queryKey, (current = []) =>
+  const { queryKey } = conversationsQuery;
+  if (!queryClient.getQueryData(queryKey)) queryClient.setQueryData(queryKey, []);
+  changeLive<Conversation[]>(queryKey, (current) =>
     current.some(({ id }) => id === conversation.id)
       ? current.map((entry) => (entry.id === conversation.id ? conversation : entry))
       : [conversation, ...current],
