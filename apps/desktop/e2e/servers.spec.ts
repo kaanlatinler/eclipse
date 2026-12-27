@@ -1,53 +1,11 @@
-import { randomBytes } from 'node:crypto';
-import { type ElectronApplication, expect, type Page, test } from '@playwright/test';
-import { API_URL, Backend, codeFrom, launch, newProfile } from './harness.js';
+import { expect, test } from '@playwright/test';
+import { Backend } from './harness.js';
+import { password, Player } from './player.js';
 
 // Two people, two running apps, one story.
 test.describe.configure({ mode: 'serial' });
 
 const backend = new Backend();
-const password = 'correct horse battery';
-
-class Player {
-  readonly username = `s_${randomBytes(6).toString('hex')}`;
-  app!: ElectronApplication;
-  page!: Page;
-
-  async start(): Promise<void> {
-    const email = `${this.username}@test.example`;
-    const post = async (path: string, body: object) => {
-      const response = await fetch(`${API_URL}/v1${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      expect(response.ok).toBe(true);
-    };
-    await post('/auth/register', { email, username: this.username, password });
-    const code = await codeFrom(email, 'Verify');
-    await post('/auth/email/verify', { email, password, code });
-    ({ app: this.app, page: this.page } = await launch(await newProfile()));
-    await this.page.getByLabel('Email').fill(email);
-    await this.page.getByLabel('Password').fill(password);
-    await this.button('Sign in').click();
-    await expect(this.heading('Find your people')).toBeVisible();
-  }
-
-  button = (name: string | RegExp) =>
-    this.page.getByRole('button', { name, exact: typeof name === 'string' });
-  heading = (name: string) => this.page.getByRole('heading', { name, exact: true });
-  select = (name: string) => this.page.getByRole('combobox', { name, exact: true });
-  list = (name: string) => this.page.getByRole('list', { name, exact: true });
-  dialog = (name: string) => this.page.getByRole('dialog', { name, exact: true });
-
-  /** Opens a page of the server, and with it reads the server again. */
-  async go(title: string): Promise<void> {
-    await this.page.reload();
-    await this.button(title).click();
-    await expect(this.heading(title)).toBeVisible();
-  }
-}
-
 const owner = new Player();
 const guest = new Player();
 
@@ -85,6 +43,7 @@ test('creates a server and invites somebody', async () => {
   await expect(guest.page.getByText('1 member', { exact: true })).toBeVisible();
   await guest.button('Join server').click();
   await expect(guest.heading('Umbra')).toBeVisible();
+  await guest.go('Members');
   await expect(guest.list('Members').getByRole('listitem')).toHaveCount(2);
 });
 
@@ -162,8 +121,7 @@ test('gives a role that opens the server’s tools, and takes it back', async ()
   await owner.page.getByLabel('Greeter').uncheck();
   await owner.button('Save roles').click();
   await expect(owner.list('Members').getByText('Greeter')).toHaveCount(0);
-  // The guest's screen is stale. The server refuses, and the tool disappears.
-  await guest.button(/^Revoke /).click();
+  // The guest did nothing. The tool disappears by itself.
   await expect(guest.button('Invitations')).toHaveCount(0);
 });
 
@@ -173,7 +131,6 @@ test('bans, shows why, and lifts the ban', async () => {
   await owner.page.getByLabel('Reason, for the server’s staff').fill('Too loud');
   await owner.button('Ban member').click();
   await expect(owner.list('Members').getByRole('listitem')).toHaveCount(1);
-  await guest.page.reload();
   await expect(guest.heading('Find your people')).toBeVisible();
 
   await owner.button('Bans').click();
@@ -196,6 +153,7 @@ test('saves the profile, and shows it to others', async () => {
   await expect(owner.page.getByText('Profile saved.')).toBeVisible();
   await expect(owner.heading('Kaan L')).toBeVisible();
   await owner.button('Umbra').click();
+  await owner.go('Members');
   await expect(owner.list('Members').getByText('Kaan L')).toBeVisible();
 });
 

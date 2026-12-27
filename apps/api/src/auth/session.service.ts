@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
+import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { AccessTokenService } from './access-token.service.js';
 import type { Auth } from './auth.decorators.js';
 
@@ -34,6 +35,7 @@ export class SessionService {
     private readonly prisma: PrismaService,
     private readonly accessTokens: AccessTokenService,
     private readonly audit: AuditService,
+    private readonly realtime: RealtimePublisher,
   ) {}
 
   async isLive({ userId, sessionId }: Auth): Promise<boolean> {
@@ -82,6 +84,7 @@ export class SessionService {
    */
   async refresh(refreshToken: string, ip: string): Promise<Tokens> {
     const now = new Date();
+    let stolenFrom: string | undefined;
     const outcome = await this.prisma.$transaction(async (tx) => {
       const tokenHash = hashToken(refreshToken);
       const found = await tx.refreshToken.findUnique({
@@ -105,6 +108,7 @@ export class SessionService {
         return null;
       }
       if (token.usedAt && !(await this.isRetry(token, now, tx))) {
+        stolenFrom = session.userId;
         await this.revoke({ id: session.id }, 'token_reused', tx);
         await this.audit.record(
           {
@@ -131,6 +135,7 @@ export class SessionService {
         refreshToken: await this.addRefreshToken(session.id, session.expiresAt, tx),
       };
     });
+    if (stolenFrom) await this.realtime.sessionsChanged(stolenFrom);
     if (!outcome) {
       throw new ApiError(
         HttpStatus.UNAUTHORIZED,
@@ -172,17 +177,20 @@ export class SessionService {
       await this.revoke({ id: sessionId }, 'logout', tx);
       await this.audit.record({ event: 'logout', userId, ip, metadata: { sessionId } }, tx);
     });
+    await this.realtime.sessionsChanged(userId);
   }
 
   /** Signs out one of the caller's own devices. False if there is no such session. */
-  revokeOne({ userId }: Auth, sessionId: string, ip: string): Promise<boolean> {
-    return this.prisma.$transaction(async (tx) => {
+  async revokeOne({ userId }: Auth, sessionId: string, ip: string): Promise<boolean> {
+    const revoked = await this.prisma.$transaction(async (tx) => {
       const count = await this.revoke({ id: sessionId, userId }, 'revoked', tx);
       if (count === 0) return false;
       const metadata = { sessionId };
       await this.audit.record({ event: 'session.revoked', userId, ip, metadata }, tx);
       return true;
     });
+    await this.realtime.sessionsChanged(userId);
+    return revoked;
   }
 
   async revokeOthers({ userId, sessionId }: Auth, ip: string): Promise<void> {
@@ -190,9 +198,10 @@ export class SessionService {
       const count = await this.revoke({ userId, id: { not: sessionId } }, 'revoked', tx);
       await this.audit.record({ event: 'sessions.revoked', userId, ip, metadata: { count } }, tx);
     });
+    await this.realtime.sessionsChanged(userId);
   }
 
-  /** Returns how many sessions ended. */
+  /** Returns how many sessions ended. After the commit, tell `RealtimePublisher`. */
   async revoke(
     where: Prisma.SessionWhereInput,
     reason: RevokeReason,

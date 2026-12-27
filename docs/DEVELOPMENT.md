@@ -54,8 +54,10 @@ On Linux the tests use the desktop keyring when there is one. Without one they c
 | `DATABASE_URL`, `REDIS_URL` | API | Connection strings |
 | `AUTH_SECRET` | API | At least 43 random characters. Signs access tokens and protects emailed codes. Changing it ends every access token and code, not sessions |
 | `SMTP_URL`, `MAIL_FROM` | API | Outgoing mail |
-| `S3_*`, `LIVEKIT_*` | Tests, later the API | Storage and media access |
-| `ECLIPSE_API_URL` | Desktop build | Fixed into the build. Must be https unless it is a loopback address |
+| `S3_*` | API | Object storage. Clients use the same endpoint, so it has to be reachable for them, and it has to allow `PUT` from the app's origin (CORS). Outside production the API creates the bucket |
+| `MAX_FILE_MB`, `STORAGE_QUOTA_MB` | API | Largest file (25) and storage per person (1024) |
+| `LIVEKIT_*` | Tests, later the API | Media access |
+| `ECLIPSE_API_URL`, `ECLIPSE_STORAGE_URL` | Desktop build | Fixed into the build. Must be https unless it is a loopback address. The storage address includes the bucket, such as `https://files.example.com/eclipse` |
 
 ## Database changes
 

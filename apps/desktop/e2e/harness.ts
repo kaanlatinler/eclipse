@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdtemp } from 'node:fs/promises';
 import { createServer, request, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
+import type { Duplex } from 'node:stream';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
@@ -20,6 +21,7 @@ const desktopDir = join(import.meta.dirname, '..');
 export class Backend {
   private api?: ChildProcess;
   private proxy?: Server;
+  private readonly tunnels = new Set<Duplex>();
   private readonly ip = `198.18.${randomInt(256)}.${randomInt(1, 255)}`;
 
   async start(): Promise<void> {
@@ -57,7 +59,34 @@ export class Backend {
       );
       forwarded.on('error', () => outgoing.destroy());
       incoming.pipe(forwarded);
-    }).listen(Number(new URL(API_URL).port), '127.0.0.1');
+    });
+    this.proxy.on('upgrade', (incoming, client, head) => {
+      const forwarded = request({
+        port: API_PORT,
+        host: '127.0.0.1',
+        path: incoming.url,
+        headers: { ...incoming.headers, 'x-forwarded-for': this.ip },
+      });
+      forwarded.on('upgrade', (response, upstream, rest) => {
+        const lines = Object.entries(response.headers).map(
+          ([name, value]) => `${name}: ${String(value)}`,
+        );
+        client.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join('\r\n')}\r\n\r\n`);
+        client.write(rest);
+        upstream.write(head);
+        client.pipe(upstream).pipe(client);
+        this.tunnels.add(client);
+        client.on('close', () => {
+          this.tunnels.delete(client);
+          upstream.destroy();
+        });
+        for (const socket of [client, upstream]) socket.on('error', () => client.destroy());
+      });
+      forwarded.on('response', () => client.destroy());
+      forwarded.on('error', () => client.destroy());
+      forwarded.end();
+    });
+    this.proxy.listen(Number(new URL(API_URL).port), '127.0.0.1');
     await once(this.proxy, 'listening');
   }
 
@@ -66,6 +95,7 @@ export class Backend {
     const closed = once(this.proxy, 'close');
     this.proxy.close();
     this.proxy.closeAllConnections();
+    for (const tunnel of this.tunnels) tunnel.destroy();
     await closed;
     delete this.proxy;
   }

@@ -8,6 +8,10 @@ import { HealthModule } from './health/health.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { MetaModule } from './meta/meta.module.js';
 import { PermissionsModule } from './permissions/permissions.module.js';
+import { FilesModule } from './files/files.module.js';
+import { MessagingModule } from './messaging/messaging.module.js';
+import { GatewayModule } from './realtime/gateway.module.js';
+import { RealtimeModule } from './realtime/realtime.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { ServersModule } from './servers/servers.module.js';
 import { ThrottleModule } from './throttle/throttle.module.js';
@@ -18,6 +22,7 @@ import { UsersModule } from './users/users.module.js';
     ConfigModule,
     DatabaseModule,
     RedisModule,
+    RealtimeModule,
     ThrottleModule,
     AuditModule,
     MailModule,
@@ -26,6 +31,9 @@ import { UsersModule } from './users/users.module.js';
     PermissionsModule,
     ChannelsModule,
     ServersModule,
+    FilesModule,
+    MessagingModule,
+    GatewayModule,
     HealthModule,
     MetaModule,
   ],

@@ -21,6 +21,15 @@ const envSchema = z
     AUTH_SECRET: z.string().min(43, 'needs at least 43 characters of random data'),
     SMTP_URL: z.url({ protocol: /^smtps?$/ }),
     MAIL_FROM: z.string().min(3),
+    /** Clients upload and download here themselves, so it has to be reachable for them. */
+    S3_ENDPOINT: z.url({ protocol: /^https?$/ }),
+    S3_REGION: z.string().min(1),
+    S3_BUCKET: z.string().min(3),
+    S3_ACCESS_KEY_ID: z.string().min(1),
+    S3_SECRET_ACCESS_KEY: z.string().min(1),
+    MAX_FILE_MB: z.coerce.number().int().min(1).max(2000).default(25),
+    /** For all files of one person together. */
+    STORAGE_QUOTA_MB: z.coerce.number().int().min(1).default(1024),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
@@ -45,6 +54,20 @@ const envSchema = z
         code: 'custom',
         path: ['SMTP_URL'],
         message: 'needs a user name and password in production',
+      });
+    }
+    if (!env.S3_ENDPOINT.startsWith('https://')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['S3_ENDPOINT'],
+        message: 'must use https:// in production',
+      });
+    }
+    if (env.S3_SECRET_ACCESS_KEY.length < 24) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['S3_SECRET_ACCESS_KEY'],
+        message: 'needs at least 24 characters in production',
       });
     }
     if (env.ALLOWED_ORIGINS.some((origin) => origin.startsWith('http://'))) {

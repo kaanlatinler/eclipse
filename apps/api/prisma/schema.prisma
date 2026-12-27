@@ -567,6 +567,7 @@ model LinkPreview {
   id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   /// SHA-256 of the normalized URL.
   urlHash     Bytes    @unique @db.ByteA
+  /// Empty if the page had nothing to show.
   url         String   @db.VarChar(2048)
   title       String?  @db.VarChar(300)
   description String?  @db.VarChar(500)
@@ -602,6 +603,8 @@ enum FilePurpose {
 enum FileStatus {
   PENDING
   READY
+  /// Unusable. The row goes once nobody can upload to it any more.
+  DISCARDED
 }
 
 /// A stored object. Bytes live in S3. A rejected or abandoned upload is deleted.

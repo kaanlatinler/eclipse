@@ -8,6 +8,7 @@ import { z } from 'zod';
 const MAILPIT = 'http://127.0.0.1:8025/api/v1';
 export const PASSWORD = 'correct horse battery';
 
+export const idOf = (person: Person) => person.tokens?.user.id ?? '';
 export const randomIp = () => `198.${randomInt(18, 20)}.${randomInt(256)}.${randomInt(1, 255)}`;
 
 /** Someone with their own address, inbox and device. */

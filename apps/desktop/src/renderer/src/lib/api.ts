@@ -26,7 +26,7 @@ export function unwrap<T>(result: ApiResult<T>): T {
   throw new ApiError(result.error);
 }
 
-const { apiUrl } = await window.eclipse.getAppInfo();
+export const { apiUrl } = await window.eclipse.getAppInfo();
 const send = <Schema extends z.ZodType>(call: ApiCall<Schema>) =>
   callApi(window.fetch.bind(window), apiUrl, call);
 
@@ -39,16 +39,25 @@ export async function publicApi<Schema extends z.ZodType>(
   return unwrap(await send(call));
 }
 
+/** Counts sign-outs. Work that one person began must not go on as the next one. */
+let visit = 0;
+export const currentVisit = (): number => visit;
+
 /** A request as the signed-in person. If the session has ended, the app returns to sign-in. */
 export async function api<Schema extends z.ZodType>(call: Call<Schema>): Promise<z.output<Schema>> {
+  const started = visit;
+  const ended = () =>
+    new ApiError({ code: ErrorCode.UNAUTHENTICATED, message: 'Your session has ended.' });
   for (const renew of [false, true]) {
     const token = unwrap(await window.eclipse.getAccessToken({ renew }));
+    if (visit !== started) throw ended();
     if (token === null) break;
     const result = await send({ ...call, token });
+    if (visit !== started) throw ended();
     if (result.ok || result.error.code !== ErrorCode.UNAUTHENTICATED) return unwrap(result);
   }
   setSelf(null);
-  throw new ApiError({ code: ErrorCode.UNAUTHENTICATED, message: 'Your session has ended.' });
+  throw ended();
 }
 
 const SELF_KEY = ['self'];
@@ -76,6 +85,7 @@ export function updateSelf(self: SelfUser): void {
 
 /** Changes who is signed in, and drops everything the previous person could see. */
 export function setSelf(self: SelfUser | null): void {
+  visit++;
   queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== SELF_KEY[0] });
   queryClient.setQueryData(SELF_KEY, self);
 }

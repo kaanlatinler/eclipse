@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@eclipse/shared';
 import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { isUniqueViolation } from '../database/unique-violation.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { MailService } from '../mail/mail.service.js';
@@ -9,11 +10,11 @@ import { ThrottleService } from '../throttle/throttle.service.js';
 import { UsersService } from '../users/users.service.js';
 import type { Auth } from './auth.decorators.js';
 import { EmailCodeService } from './email-code.service.js';
+import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { lockEmail, lockUser } from './lock-user.js';
 import { mails } from './mails.js';
 import { PasswordConfirmation, wrongPassword } from './password-confirmation.js';
 import { PasswordHasher } from './password-hasher.js';
-import { isUniqueViolation } from './registration.service.js';
 import { SessionService } from './session.service.js';
 import { throttleFor } from './throttle-policies.js';
 
@@ -30,6 +31,7 @@ export class AccountService {
     private readonly users: UsersService,
     private readonly mail: MailService,
     private readonly audit: AuditService,
+    private readonly realtime: RealtimePublisher,
   ) {}
 
   /** Says nothing about whether the address is known. */
@@ -50,7 +52,7 @@ export class AccountService {
   async resetPassword(email: string, code: string, newPassword: string, ip: string): Promise<void> {
     await this.throttle.attempt(...throttleFor.code(email, ip));
     const passwordHash = await this.hasher.hash(newPassword);
-    await this.prisma.$transaction(async (tx) => {
+    const userId = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({ where: { email }, select: { id: true } });
       if (user) await lockUser(user.id, tx);
       const { userId } = await this.codes.consume(user?.id, 'RESET_PASSWORD', code, tx);
@@ -58,7 +60,9 @@ export class AccountService {
       await this.codes.voidAll(userId, tx);
       await this.sessions.revoke({ userId }, 'password_reset', tx);
       await this.audit.record({ event: 'password.reset', userId, ip }, tx);
+      return userId;
     });
+    await this.realtime.sessionsChanged(userId);
     this.mail.send(mails.passwordChanged(email));
   }
 
@@ -77,6 +81,7 @@ export class AccountService {
       await this.audit.record({ event: 'password.changed', userId: auth.userId, ip }, tx);
       return user.email;
     });
+    await this.realtime.sessionsChanged(auth.userId);
     this.mail.send(mails.passwordChanged(email));
   }
 
@@ -128,6 +133,7 @@ export class AccountService {
         'Another account uses this address now',
       );
     }
+    await this.realtime.sessionsChanged(auth.userId);
     if (changed.from) this.mail.send(mails.emailChanged(changed.from, changed.to));
   }
 
@@ -142,6 +148,7 @@ export class AccountService {
         await this.audit.record({ event: 'account.deactivated', userId: auth.userId, ip }, tx);
       },
     );
+    await this.realtime.sessionsChanged(auth.userId);
   }
 
   async delete(auth: Auth, currentPassword: string, ip: string): Promise<void> {
@@ -154,6 +161,7 @@ export class AccountService {
       },
       (tx) => this.users.lockServersOf(auth.userId, tx),
     );
+    await this.realtime.sessionsChanged(auth.userId);
   }
 
   private revokeOthers(

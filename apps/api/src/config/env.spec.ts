@@ -10,6 +10,11 @@ const production = {
   AUTH_SECRET: 's'.repeat(43),
   SMTP_URL: 'smtps://user:pass@mail.example',
   MAIL_FROM: 'Eclipse <no-reply@eclipse.example>',
+  S3_ENDPOINT: 'https://files.example',
+  S3_REGION: 'us-east-1',
+  S3_BUCKET: 'eclipse',
+  S3_ACCESS_KEY_ID: 'key',
+  S3_SECRET_ACCESS_KEY: password,
 };
 
 describe('parseEnv', () => {
@@ -26,6 +31,8 @@ describe('parseEnv', () => {
     ['an unstated proxy', { TRUSTED_PROXY_HOPS: undefined }, 'TRUSTED_PROXY_HOPS'],
     ['a short secret', { AUTH_SECRET: 'secret' }, 'AUTH_SECRET'],
     ['mail without a login', { SMTP_URL: 'smtp://mail.example' }, 'SMTP_URL'],
+    ['storage without encryption', { S3_ENDPOINT: 'http://files.example' }, 'S3_ENDPOINT'],
+    ['a weak storage secret', { S3_SECRET_ACCESS_KEY: 'dev' }, 'S3_SECRET_ACCESS_KEY'],
     ['a wildcard origin', { ALLOWED_ORIGINS: '*' }, 'ALLOWED_ORIGINS'],
     ['an http origin', { ALLOWED_ORIGINS: 'http://localhost:5173' }, 'ALLOWED_ORIGINS'],
     ['an origin with a path', { ALLOWED_ORIGINS: 'https://a.example/x' }, 'ALLOWED_ORIGINS'],
