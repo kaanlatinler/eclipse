@@ -129,7 +129,7 @@ LiveKit nodes share Redis and scale horizontally. One room lives on one node. [M
 - **preload**: a small typed bridge, one function per operation. The main process checks the sender and the arguments of every call.
 - Settings of the computer, with the place of the window, are in `preferences.json` in the app's data folder. Everything about the person is on the server.
 - `electron-updater` loads a new version in the background. It is installed when the person quits, or at once if they ask.
-- **renderer**: served from `app://eclipse`. TanStack Query holds server state, Zustand holds UI and media state, and one socket module writes events into the query cache. `lib/shortcuts.ts` lists every key, and the list in the app is made from it. An error while drawing a page is caught there, and the rest goes on. At most 300 messages of a place are loaded. Scrolling further lets go of those at the other end and loads them again on the way back.
+- **renderer**: served from `app://eclipse`. TanStack Query holds server state, Zustand holds UI and media state, and one socket module writes events into the query cache. An event can overtake an answer that is still on its way, so whatever events change is read and changed through `lib/live-data.ts`. `lib/shortcuts.ts` lists every key, and the list in the app is made from it. An error while drawing a page is caught there, and the rest goes on. At most 300 messages of a place are loaded. Scrolling further lets go of those at the other end and loads them again on the way back.
 
 ## Deployment
 

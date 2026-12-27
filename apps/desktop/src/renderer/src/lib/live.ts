@@ -10,7 +10,7 @@ import { io } from 'socket.io-client';
 import { create } from 'zustand';
 import { discard, forgetDrafts } from '../messages/drafts.js';
 import { addUnread, changeTimeline, forgetReading, unreadIn } from '../messages/queries.js';
-import { insert, react, remove, update } from '../messages/timeline.js';
+import { insert, react, remove, type Timeline, update } from '../messages/timeline.js';
 import { forgetNotifications, notifyOf, notifyOfMessage } from '../social/desktop-notifications.js';
 import { closeProfile } from '../social/profile.js';
 import {
@@ -29,6 +29,9 @@ import { queryClient } from './query-client.js';
 
 const TYPING_MS = 6_000;
 const TOKEN_CHECK_MS = 20_000;
+
+/** Counting a reaction twice would be worse than missing one until the next look. */
+const counted = (timeline: Timeline): Timeline => timeline;
 
 type Typists = Record<string, string>;
 
@@ -185,13 +188,17 @@ export function startLive(selfId: string): () => void {
     invalidate('pins', placeId);
   });
   on('reaction:added', (reaction) => {
-    changeTimeline(reaction.placeId, (timeline) =>
-      react(timeline, reaction, 1, reaction.userId === selfId),
+    changeTimeline(
+      reaction.placeId,
+      (timeline) => react(timeline, reaction, 1, reaction.userId === selfId),
+      counted,
     );
   });
   on('reaction:removed', (reaction) => {
-    changeTimeline(reaction.placeId, (timeline) =>
-      react(timeline, reaction, -1, reaction.userId === selfId),
+    changeTimeline(
+      reaction.placeId,
+      (timeline) => react(timeline, reaction, -1, reaction.userId === selfId),
+      counted,
     );
   });
   on('typing:started', ({ placeId, userId, name }) => {
