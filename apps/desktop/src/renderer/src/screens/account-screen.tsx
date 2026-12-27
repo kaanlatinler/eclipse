@@ -1,21 +1,25 @@
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   changeEmailSchema,
   changePasswordSchema,
+  colorSchema,
   confirmEmailChangeSchema,
   confirmPasswordSchema,
   type SelfUser,
   selfUserSchema,
   type SessionInfo,
   sessionListSchema,
+  updateProfileSchema,
 } from '@eclipse/shared';
 import { Laptop, LogOut } from 'lucide-react';
+import { z } from 'zod';
 import { Button } from '../components/button.js';
 import { Dialog, DialogClose } from '../components/dialog.js';
 import { Field } from '../components/field.js';
 import { Form } from '../components/form.js';
-import { api, setSelf } from '../lib/api.js';
+import { Section } from '../components/section.js';
+import { api, setSelf, updateSelf } from '../lib/api.js';
 import { useForm } from '../lib/use-form.js';
 import { CodeField } from './auth-screen.js';
 
@@ -34,7 +38,7 @@ export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
     },
   });
   return (
-    <main className="h-screen overflow-y-auto">
+    <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-170 px-8 py-12">
         <header className="flex items-end justify-between gap-6">
           <div className="min-w-0">
@@ -58,6 +62,9 @@ export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
             again each time you start it.
           </p>
         )}
+        <Section title="Profile">
+          <Profile self={self} />
+        </Section>
         <Section title="Email">
           <ChangeEmail />
         </Section>
@@ -80,19 +87,57 @@ export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
           />
         </Section>
       </div>
-    </main>
+    </div>
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+const profileForm = updateProfileSchema.extend({
+  accentColor: colorSchema.or(z.literal('').transform(() => null)),
+});
+
+function Profile({ self }: { self: SelfUser }) {
+  const [saved, setSaved] = useState(false);
+  const form = useForm(profileForm, async (body) => {
+    setSaved(false);
+    updateSelf(
+      await api({ method: 'PATCH', path: '/users/me/profile', body, schema: selfUserSchema }),
+    );
+    setSaved(true);
+  });
   return (
-    <section
-      aria-label={title}
-      className="border-line mt-10 grid grid-cols-[9rem_1fr] gap-6 border-t pt-8"
-    >
-      <h2 className="text-base font-semibold">{title}</h2>
-      <div className="min-w-0">{children}</div>
-    </section>
+    <Form form={form} submit="Save profile">
+      <Field
+        label="Display name"
+        name="displayName"
+        autoComplete="off"
+        defaultValue={self.displayName}
+        error={form.errors['displayName']}
+      />
+      <Field
+        label="Status"
+        name="customStatus"
+        autoComplete="off"
+        defaultValue={self.customStatus ?? ''}
+        error={form.errors['customStatus']}
+      />
+      <Field
+        label="About you"
+        name="bio"
+        autoComplete="off"
+        defaultValue={self.bio ?? ''}
+        error={form.errors['bio']}
+      />
+      <Field
+        label="Color"
+        name="accentColor"
+        autoComplete="off"
+        placeholder="#9583f5"
+        hint="The ring around your picture. Empty for none."
+        defaultValue={self.accentColor ?? ''}
+        error={form.errors['accentColor']}
+      />
+      {saved && <p role="status">Profile saved.</p>}
+    </Form>
   );
 }
 
@@ -169,7 +214,7 @@ function RequestEmail({ onSent }: { onSent: (email: string) => void }) {
 function ConfirmEmail({ email, onDone }: { email: string; onDone: () => void }) {
   const form = useForm(confirmEmailChangeSchema, async (values) => {
     await post('/auth/email/change/confirm', values);
-    setSelf(await api({ method: 'GET', path: '/users/me', schema: selfUserSchema }));
+    updateSelf(await api({ method: 'GET', path: '/users/me', schema: selfUserSchema }));
     onDone();
   });
   return (
