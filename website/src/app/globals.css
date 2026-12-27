@@ -1,0 +1,178 @@
+@import 'tailwindcss';
+
+/*
+ * The colors are those of the app, with the same jobs. Surfaces are the shadow, text is moonlight,
+ * violet is for actions, and corona, the gold at the rim, means that something is live. The one
+ * color of the website itself is void: the dark around the window of the app.
+ */
+@theme {
+  --color-*: initial;
+  --color-void: #0e0d12;
+  --color-umbra: #17161b;
+  --color-penumbra: #1f1e25;
+  --color-raised: #292831;
+  --color-line: #383642;
+  --color-moonlight: #ebe9f1;
+  --color-muted: #a29eb0;
+  --color-violet: #9583f5;
+  --color-violet-bright: #aa9bf8;
+  --color-violet-deep: #6f5bd8;
+  --color-corona: #f3cd8f;
+  --color-flare: #f08a80;
+
+  --font-sans: var(--font-schibsted), system-ui, sans-serif;
+  --ease-orbit: cubic-bezier(0.32, 0.72, 0.24, 1);
+
+  --text-display: clamp(2.9rem, 1.3rem + 6.6vw, 7.25rem);
+  --text-display--line-height: 0.94;
+  --text-display--letter-spacing: -0.045em;
+  --text-display--font-weight: 640;
+  --text-title: clamp(2.35rem, 1.5rem + 3.4vw, 4.75rem);
+  --text-title--line-height: 0.98;
+  --text-title--letter-spacing: -0.04em;
+  --text-title--font-weight: 620;
+  --text-heading: clamp(1.4rem, 1.2rem + 0.8vw, 1.9rem);
+  --text-heading--line-height: 1.12;
+  --text-heading--letter-spacing: -0.022em;
+  --text-heading--font-weight: 600;
+  --text-lead: clamp(1.125rem, 1.05rem + 0.35vw, 1.35rem);
+  --text-lead--line-height: 1.5;
+  --text-lead--letter-spacing: -0.008em;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    scroll-behavior: smooth;
+    scroll-padding-top: 6rem;
+    scrollbar-color: var(--color-line) var(--color-void);
+  }
+  body {
+    @apply bg-void text-moonlight font-sans text-base leading-relaxed antialiased;
+    overflow-x: clip;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p,
+  li {
+    text-wrap: pretty;
+  }
+  ::selection {
+    @apply bg-violet text-umbra;
+  }
+  :focus-visible {
+    @apply outline-violet-bright rounded-sm outline-2 outline-offset-4;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+}
+
+@utility wrap {
+  width: min(100% - 2 * clamp(1.25rem, 4.4vw, 4.5rem), 84rem);
+  margin-inline: auto;
+}
+
+/* The curved edge of something very large. */
+@utility limb {
+  border-start-start-radius: 50% clamp(4rem, 15vw, 16rem);
+  border-start-end-radius: 50% clamp(4rem, 15vw, 16rem);
+}
+
+@utility pane {
+  border-radius: clamp(0.5rem, 1vw, 0.9rem);
+  outline: 1px solid color-mix(in oklab, var(--color-moonlight) 13%, transparent);
+  box-shadow:
+    0 2px 4px rgb(0 0 0 / 0.4),
+    0 40px 80px -24px rgb(0 0 0 / 0.75);
+}
+
+/* The moon comes in once, and ends up where the logo has it. */
+@keyframes approach {
+  from {
+    transform: translate(78px, -78px);
+  }
+}
+@utility approach {
+  animation: approach 1.5s var(--ease-orbit) backwards;
+}
+
+/* A shadow leaves the picture while it scrolls into view. Without support it was never there. */
+@keyframes emerge {
+  from {
+    clip-path: inset(0 0 72% 0 round 0.9rem);
+    transform: translateY(4rem);
+  }
+}
+@utility emerge {
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: emerge linear backwards;
+      animation-timeline: view();
+      animation-range: entry 0% entry 55%;
+    }
+  }
+}
+
+/* The line under the header appears once something is behind it. */
+@keyframes settle {
+  to {
+    border-color: var(--color-line);
+  }
+}
+@utility settle {
+  border-color: transparent;
+  animation: settle linear forwards;
+  animation-timeline: scroll();
+  animation-range: 0 5rem;
+}
+
+/* Answers open smoothly where the browser can animate to a height of auto. */
+@layer components {
+  .answer {
+    interpolate-size: allow-keywords;
+  }
+  .answer::details-content {
+    height: 0;
+    overflow: clip;
+    transition:
+      height 0.32s var(--ease-orbit),
+      content-visibility 0.32s allow-discrete;
+  }
+  .answer[open]::details-content {
+    height: auto;
+  }
+  .menu {
+    opacity: 0;
+    translate: 0 -0.75rem;
+    transition:
+      opacity 0.2s ease-out,
+      translate 0.3s var(--ease-orbit),
+      display 0.3s allow-discrete,
+      overlay 0.3s allow-discrete;
+  }
+  .menu[open] {
+    opacity: 1;
+    translate: 0 0;
+    @starting-style {
+      opacity: 0;
+      translate: 0 -0.75rem;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  ::before,
+  ::after,
+  ::details-content {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
