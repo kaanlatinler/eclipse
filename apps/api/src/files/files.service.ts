@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   type Attachment,
   type createFileSchema,
@@ -41,6 +41,8 @@ type Db = Prisma.TransactionClient;
  */
 @Injectable()
 export class FilesService {
+  private readonly logger = new Logger(FilesService.name);
+
   constructor(
     @Inject(ENV) private readonly env: Env,
     private readonly prisma: PrismaService,
@@ -218,9 +220,10 @@ export class FilesService {
   }
 
   /**
-   * Deletes the files that belong to no message, person or server, and says how many. They are marked first, so
-   * nothing can use them any more, and if storage fails the next cleanup tries again. The row
-   * stays until the upload URL has ended: until then somebody could fill the space again.
+   * Deletes the files that belong to no message, person or server, and says how many. They are
+   * marked first, so nothing can use them any more, and if storage fails the next cleanup tries
+   * again. The row stays until the upload URL has ended: until then somebody could fill the
+   * space again.
    */
   async discard(ids: string[]): Promise<number> {
     const files = await this.prisma.$transaction(async (tx) => {
@@ -244,6 +247,14 @@ export class FilesService {
       },
     });
     return files.length;
+  }
+
+  /** For what somebody took out of use. That is done, whether or not storage answers now. */
+  async discardLeftovers(ids: string[]): Promise<void> {
+    await this.discard(ids).catch((error: unknown) => {
+      // Nobody can reach them any more, and the hourly cleanup tries again.
+      this.logger.error('Deleting files failed', error instanceof Error ? error.stack : error);
+    });
   }
 
   private async owned(ownerId: string, id: string): Promise<StoredFile> {

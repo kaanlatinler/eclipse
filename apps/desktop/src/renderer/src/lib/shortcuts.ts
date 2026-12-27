@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 const isMac = (await window.eclipse.getAppInfo()).platform === 'darwin';
 
@@ -28,7 +28,8 @@ const handlers = new Map<ShortcutId, () => void>();
 /** Handles a shortcut for as long as the component is there. Without one, nothing happens. */
 export function useShortcut(id: ShortcutId, handle: () => void): void {
   const latest = useRef(handle);
-  useEffect(() => {
+  // With the drawing, not after it: the next key may come right away.
+  useLayoutEffect(() => {
     latest.current = handle;
   });
   useEffect(() => {
@@ -44,7 +45,8 @@ export function useShortcut(id: ShortcutId, handle: () => void): void {
 
 export function watchShortcuts(): () => void {
   const onDown = (event: KeyboardEvent) => {
-    if (event.isComposing) return;
+    // Taken already, such as by the field where somebody chooses keys.
+    if (event.isComposing || event.defaultPrevented) return;
     const id = (Object.keys(SHORTCUTS) as ShortcutId[]).find((name) =>
       matches(event, SHORTCUTS[name].keys),
     );
@@ -68,7 +70,8 @@ function matches(event: KeyboardEvent, keys: string): boolean {
   return (
     (/^[A-Z]$/.test(key) ? event.code === `Key${key}` : event.key === key) &&
     event.altKey === wants('Alt') &&
-    event.shiftKey === wants('Shift') &&
+    // Signs need Shift on some keyboards and not on others.
+    (event.shiftKey === wants('Shift') || /^[,/]$/.test(key)) &&
     (isMac ? event.metaKey : event.ctrlKey) === wants('Mod') &&
     !(isMac ? event.ctrlKey : event.metaKey)
   );

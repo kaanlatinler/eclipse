@@ -10,7 +10,7 @@ import { allowMedia } from './media.js';
 import { Preferences } from './preferences.js';
 import { restrictNavigation, restrictPermissions } from './security.js';
 import { SessionStore } from './session-store.js';
-import { HIDDEN } from './start-at-login.js';
+import { refreshStartAtLogin, startedAtLogin } from './start-at-login.js';
 import { systemCipher } from './system-cipher.js';
 import { MainWindow } from './window.js';
 import { UPDATE_CHANGED } from '../shared/ipc.js';
@@ -55,11 +55,17 @@ function start(): void {
   desktop = new Desktop(preferences, window);
   desktop.openLink([...earlyLinks, ...process.argv]);
   if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_PROTOCOL);
-  const updates = new Updates(() => {
-    window.contents?.send(UPDATE_CHANGED);
-  });
+  const updates = new Updates(
+    () => {
+      window.contents?.send(UPDATE_CHANGED);
+    },
+    () => {
+      window.prepareToQuit();
+    },
+  );
+  refreshStartAtLogin();
   registerIpc({ auth, desktop, updates, staysSignedIn: () => store.persists(), devUrl });
-  window.open({ hidden: process.argv.includes(HIDDEN) });
+  window.open({ hidden: startedAtLogin() });
   app.on('activate', () => {
     window.show();
   });

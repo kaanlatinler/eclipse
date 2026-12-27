@@ -123,7 +123,7 @@ export class ServersService {
         return { before: iconFileId, server: await this.describe(access, tx) };
       },
     );
-    if (before) await this.files.discard([before]);
+    if (before) await this.files.discardLeftovers([before]);
     return server;
   }
 

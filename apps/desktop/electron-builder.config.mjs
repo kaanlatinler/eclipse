@@ -42,8 +42,11 @@ export default {
     target: ['AppImage', 'deb'],
     icon: 'resources/icon.png',
     executableName: 'eclipse',
+    // The default for a deb begins with the name of the package, which has a slash.
+    artifactName: '${productName}-${version}.${ext}',
     syncDesktopName: true,
     category: 'Network;InstantMessaging',
     maintainer: 'Eclipse',
   },
+  deb: { packageName: 'eclipse' },
 };

@@ -50,6 +50,8 @@ export function restrictNavigation(contents: WebContents): void {
     return { action: 'deny' };
   });
   contents.on('will-frame-navigate', (event) => {
+    // Loading itself again is how the interface recovers.
+    if (event.isMainFrame && event.url === contents.getURL()) return;
     event.preventDefault();
   });
   contents.on('will-attach-webview', (event) => {

@@ -14,6 +14,8 @@ export class MainWindow {
   private window: BrowserWindow | null = null;
   private quitting = false;
   private crashedAt = 0;
+  /** It started out of sight, and has to be as large as it was once somebody sees it. */
+  private maximizeLater = false;
 
   constructor(
     private readonly preferences: Preferences,
@@ -24,6 +26,11 @@ export class MainWindow {
     app.on('before-quit', () => {
       this.quitting = true;
     });
+  }
+
+  /** From now on closing the window is not putting it away. */
+  prepareToQuit(): void {
+    this.quitting = true;
   }
 
   /** Null while it is closed. */
@@ -69,6 +76,12 @@ export class MainWindow {
       },
     });
     this.window = window;
+    this.maximizeLater = hidden && maximized;
+    window.once('show', () => {
+      if (!this.maximizeLater) return;
+      this.maximizeLater = false;
+      window.maximize();
+    });
     window.once('ready-to-show', () => {
       if (hidden) return;
       if (maximized) window.maximize();
@@ -98,7 +111,7 @@ export class MainWindow {
       if (window.isDestroyed() || window.isMinimized() || window.isFullScreen()) return;
       this.preferences.change({
         bounds: window.getNormalBounds(),
-        maximized: window.isMaximized(),
+        maximized: this.maximizeLater || window.isMaximized(),
       });
     };
     const saveSoon = () => {
@@ -119,6 +132,8 @@ export class MainWindow {
       window.reload();
       return;
     }
+    // The question belongs to the window, and nobody could answer it out of sight.
+    this.show();
     const choice = dialog.showMessageBoxSync(window, {
       type: 'error',
       title: 'Eclipse',

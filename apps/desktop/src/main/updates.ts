@@ -12,7 +12,11 @@ export class Updates {
   private current: UpdateState;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(private readonly report: () => void) {
+  constructor(
+    private readonly report: () => void,
+    /** Lets the window close for good. macOS closes it before it says that the app quits. */
+    private readonly prepareToQuit: () => void,
+  ) {
     // Only an installed copy can be replaced, and only a build that knows from where.
     const url = app.isPackaged && autoUpdater.isUpdaterActive() ? UPDATE_URL : null;
     this.current = { status: url ? 'CURRENT' : 'UNAVAILABLE', version: null };
@@ -64,7 +68,9 @@ export class Updates {
 
   /** Ends the app and starts the new version. */
   install(): void {
-    if (this.current.status === 'READY') autoUpdater.quitAndInstall(false, true);
+    if (this.current.status !== 'READY') return;
+    this.prepareToQuit();
+    autoUpdater.quitAndInstall(false, true);
   }
 
   private set(state: UpdateState): void {

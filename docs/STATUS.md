@@ -48,7 +48,7 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Pictures: type, size and exact dimensions, somebody else's file, a file of another kind, replacing, removing, cleanup. In two running apps: a server and a person get a picture that the other one sees.
 - The desktop app itself: closing to the tray, invitation links, the global mute key, coming back after a crash of the interface, and where the window opens. First steps of a new account, finding servers, channels and people by keyboard, moving between places, the member panel, compact view, and a page that fails while the rest goes on.
 - Updating, by hand on Linux: an installed AppImage found the next version on a local server, loaded it, replaced itself and started again.
-- Not yet run on Windows or macOS. Installers for them, and the deb, are configured but not built.
+- Not yet run on Windows or macOS. Installers for them are configured but not built. The deb is built but not installed anywhere.
 
 ## Known limitations
 

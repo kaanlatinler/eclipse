@@ -177,3 +177,18 @@ test('a page that cannot be drawn leaves the rest working', async () => {
   await kaan.button('Show it again').click();
   await expect(kaan.page.getByText('hello')).toBeVisible();
 });
+
+test('if nothing can be drawn, loading again helps', async () => {
+  await kaan.page.evaluate(() => {
+    // The search for places does this with its empty field, outside of any page.
+    const trim = Reflect.get(String.prototype, 'trim') as () => string;
+    String.prototype.trim = function (this: string) {
+      if (this.length === 0) throw new Error('Broken on purpose');
+      return trim.call(this);
+    };
+  });
+  await press('Control+K');
+  await expect(kaan.heading('Eclipse ran into a problem')).toBeVisible();
+  await kaan.button('Load again').click();
+  await expect(kaan.heading('Umbra')).toBeVisible();
+});

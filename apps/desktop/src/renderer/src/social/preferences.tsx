@@ -37,11 +37,12 @@ export function useSaveSettings() {
   return useMutation({
     mutationFn: (body: Partial<Settings>) =>
       api({ method: 'PATCH', path: '/users/me/settings', body, schema: settingsSchema }),
-    // Shown at once, and taken back if the server says no.
+    // Shown at once, and taken back if the server says no. The first steps end only when saved:
+    // otherwise they would begin again, without saying why.
     onMutate: (body) => {
       queryClient.setQueryData(
         settingsQuery.queryKey,
-        (current) => current && { ...current, ...body },
+        (current) => current && { ...current, ...body, onboarded: current.onboarded },
       );
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: settingsQuery.queryKey }),

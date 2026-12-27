@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
+import { globalShortcutSchema } from '../src/shared/desktop.js';
 import { Backend, launch, newProfile } from './harness.js';
 import { Player } from './player.js';
 
@@ -83,11 +84,38 @@ const preferences = async () =>
     unknown
   >;
 
+test('no key that somebody types with can become a global shortcut', () => {
+  const isAllowed = (keys: string) => globalShortcutSchema.safeParse(keys).success;
+  for (const keys of ['F8', 'Shift+F24', 'Control+Alt+M', 'Control+Shift+1', 'Super+K']) {
+    expect(isAllowed(keys), keys).toBe(true);
+  }
+  for (const keys of [
+    'M',
+    '1',
+    'Shift+E',
+    'Shift+Shift+E',
+    'Space',
+    'Enter',
+    'F25',
+    'Control',
+    '',
+    'Control+Space',
+    'control+m',
+  ]) {
+    expect(isAllowed(keys), keys).toBe(false);
+  }
+});
+
 test('a shortcut mutes from any program', async () => {
   const settings = ben.page.getByRole('region', { name: 'This computer' });
   await settings.getByRole('button', { name: 'Keys to mute: none' }).click();
   // A letter alone is not enough.
   await ben.page.keyboard.press('m');
+  // While keys are chosen, they do nothing else.
+  await ben.page.keyboard.press('Control+KeyK');
+  await expect(settings.getByRole('button', { name: 'Keys to mute: Control + K' })).toBeVisible();
+  await expect(ben.dialog('Go to')).toHaveCount(0);
+  await settings.getByRole('button', { name: 'Keys to mute: Control + K' }).click();
   await ben.page.keyboard.press('Control+Alt+KeyM');
   await expect(
     settings.getByRole('button', { name: 'Keys to mute: Control + Alt + M' }),

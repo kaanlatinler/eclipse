@@ -13,6 +13,7 @@ import {
 } from '@eclipse/shared';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { FilesCleanupService } from '../src/files/files-cleanup.service.js';
+import { StorageService } from '../src/files/storage.service.js';
 import { createTestApp } from './create-test-app.js';
 import { idOf, PASSWORD, Person } from './person.js';
 import { createServer } from './server-setup.js';
@@ -153,6 +154,44 @@ describe('pictures', () => {
 
     await setIcon(server.owner, null).expect(200);
     expect(await urls(kaan, icon)).toEqual({});
+  });
+
+  it('keeps a new picture even if storage cannot delete the old one', async () => {
+    const kaan = await join();
+    const [first, second] = [await upload(kaan, 'AVATAR'), await upload(kaan, 'AVATAR')];
+    await setAvatar(kaan, first).expect(200);
+    const storage = app.get(StorageService);
+    let tries = 0;
+    Object.assign(storage, {
+      delete: () => {
+        tries++;
+        return Promise.reject(new Error('Storage is away'));
+      },
+    });
+    const self = selfUserSchema.parse((await setAvatar(kaan, second).expect(200)).body);
+    // What the class itself does is there again.
+    Reflect.deleteProperty(storage, 'delete');
+    expect(tries).toBe(1);
+    expect(self.avatar).toBe(second);
+    expect(await urls(kaan, first)).toEqual({});
+  });
+
+  it('never leaves a picture on a deleted account', async () => {
+    for (let round = 0; round < 5; round++) {
+      const kaan = await join();
+      const id = await upload(kaan, 'AVATAR');
+      const [removed] = await Promise.all([
+        kaan.send('post', '/auth/delete-account', { currentPassword: PASSWORD }),
+        setAvatar(kaan, id),
+        kaan.send('patch', '/users/me/profile', { displayName: 'Still here' }),
+      ]);
+      expect(removed.status).toBe(204);
+      const where = { userId: idOf(kaan) };
+      expect(await prisma.userProfile.findUniqueOrThrow({ where })).toMatchObject({
+        avatarFileId: null,
+        displayName: 'Deleted user',
+      });
+    }
   });
 
   it('cleans up what is not used, and what lost its person or server', async () => {

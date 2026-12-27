@@ -84,6 +84,8 @@ export function Composer({ place, onEditLast }: ComposerProps) {
   const onKeyDown = (event: KeyboardEvent) => {
     // Enter also accepts a suggestion of the input method, which must not send.
     if (event.nativeEvent.isComposing) return;
+    // With these, the arrows go to another channel.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (mention && mention.options.length > 0) {
       const { options, index, setIndex } = mention;
       const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
