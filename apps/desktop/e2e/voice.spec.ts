@@ -271,8 +271,12 @@ test('devices can be chosen and tried out during a call', async () => {
   }
   await hears(ben, ada);
   await settings.getByRole('button', { name: 'Test microphone' }).click();
+  // The beep is short and comes about once a second. Looking once a second could always miss it.
   await expect
-    .poll(async () => Number(await settings.getByRole('meter').getAttribute('aria-valuenow')))
+    .poll(async () => Number(await settings.getByRole('meter').getAttribute('aria-valuenow')), {
+      intervals: [100],
+      timeout: 10_000,
+    })
     .toBeGreaterThan(20);
   await settings.getByRole('button', { name: 'Stop test' }).click();
   await settings.getByRole('button', { name: 'Test camera' }).click();
