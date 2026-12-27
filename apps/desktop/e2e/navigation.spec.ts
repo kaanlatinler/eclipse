@@ -181,7 +181,7 @@ test('a page that cannot be drawn leaves the rest working', async () => {
 test('if nothing can be drawn, loading again helps', async () => {
   await kaan.page.evaluate(() => {
     // The search for places does this with its empty field, outside of any page.
-    const trim = Reflect.get(String.prototype, 'trim') as () => string;
+    const trim: () => string = Reflect.get(String.prototype, 'trim');
     String.prototype.trim = function (this: string) {
       if (this.length === 0) throw new Error('Broken on purpose');
       return trim.call(this);
