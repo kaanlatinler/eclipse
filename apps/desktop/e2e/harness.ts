@@ -1,11 +1,13 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
+import { rmSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer, request, type Server } from 'node:http';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import type { Duplex } from 'node:stream';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 
@@ -13,6 +15,8 @@ import { _electron as electron, type ElectronApplication, type Page } from '@pla
 export const API_URL = 'http://127.0.0.1:4000';
 const API_PORT = 4100;
 const desktopDir = join(import.meta.dirname, '..');
+/** Outside of Electron, its package is the path of the program. */
+const electronPath = createRequire(import.meta.url)('electron') as string;
 
 /**
  * The real API behind a small reverse proxy. The proxy gives each run its own client address,
@@ -138,7 +142,11 @@ function beeps(): Buffer {
 
 /** Starts the built app with its own profile folder. */
 export async function launch(profile: string): Promise<{ app: ElectronApplication; page: Page }> {
-  const sound = join(profile, 'microphone.wav');
+  // The process for sound is in a sandbox. On macOS that lets it read nothing but the app itself.
+  const sound =
+    process.platform === 'darwin'
+      ? join(dirname(electronPath), `../Resources/${basename(profile)}.wav`)
+      : join(profile, 'microphone.wav');
   await writeFile(sound, beeps());
   // Never with --no-sandbox: the tests are about the sandbox too. They cannot run as root.
   const app = await electron.launch({
@@ -150,10 +158,16 @@ export async function launch(profile: string): Promise<{ app: ElectronApplicatio
       // A camera with a moving picture and a microphone that beeps. Permissions stay as they are.
       '--use-fake-device-for-media-stream',
       `--use-file-for-fake-audio-capture=${sound}`,
-      // On macOS the process for sound may not read that file otherwise.
-      '--disable-features=AudioServiceSandbox',
+      // The windows of a test lie on top of each other. macOS says so, and Chromium then treats
+      // the lower ones as hidden: rightly so for people, but here somebody is reading in each.
+      '--disable-backgrounding-occluded-windows',
     ],
   });
+  if (process.platform === 'darwin') {
+    app.on('close', () => {
+      rmSync(sound, { force: true });
+    });
+  }
   return { app, page: await app.firstWindow() };
 }
 

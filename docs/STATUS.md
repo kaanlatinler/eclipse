@@ -50,7 +50,7 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Reports, the moderation log and platform administration: every endpoint as an outsider, a member, a moderator without the channel and an ordinary person, what each side learns of the other's reports, reports about oneself, two people closing the same one, flooding, a suspended account's sessions, connections and sign-in, and that deleting a server or suspending takes the password.
 - Four people in four running apps: reporting a message to the moderators and past them, handling both, a notification of the deleted message, suspending somebody who is out at once, and deleting a server. The command that makes somebody an administrator.
 - Updating, by hand on Linux: an installed AppImage found the next version on a local server, loaded it, replaced itself and started again.
-- Not yet run on Windows or macOS. Installers for them are configured but not built. The deb is built but not installed anywhere.
+- Windows and macOS: all tests and building the installers run there in CI. Nobody has installed the app there by hand yet, and the installers are unsigned. The deb is built but not installed anywhere.
 
 - Under load, on one machine with 20,000 people and 2.3 million messages: every list and search, sending, 300 connections at once, and deleting a server with half a million messages. The numbers are in [ARCHITECTURE.md](ARCHITECTURE.md). In the app: scrolling through thousands of messages without growing or jumping.
 - One person asking for too much at once, searching too often, and an API instance that stops while it looks at a voice room.
