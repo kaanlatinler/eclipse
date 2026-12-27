@@ -52,18 +52,19 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 | `GET /servers/:id/moderation-log`, `GET /servers/:id/reports`, `POST /servers/:id/reports/:id/resolve` | |
 
 ### messages
-`<place>` is `channels/:id` or `conversations/:id`. Both use the same handlers and shapes.
-
 | | |
 | --- | --- |
-| `GET · POST /<place>/messages` | |
-| `GET /<place>/pins`, `PUT /<place>/read` | |
-| `PATCH · DELETE /messages/:id` | |
+| `GET /channels/:id/messages` | Oldest first. `?before`, `?after` or `?around=<id>`, `&limit`. Returns `{ items, older, newer }`, where a cursor is null at the end of the history |
+| `POST /channels/:id/messages` | `clientNonce`, `content`, `replyToId`, `attachmentIds` |
+| `GET /channels/:id/pins`, `PUT /channels/:id/read`, `POST /channels/:id/typing` | Reading only moves forward |
+| `GET /unread` | Channels with something new, the number of mentions, and where reading stopped |
+| `PATCH · DELETE /messages/:id` | Edit your own. Delete your own, or any with `MANAGE_MESSAGES` |
 | `PUT · DELETE /messages/:id/reactions/:emoji`, `PUT · DELETE /messages/:id/pin` | |
-| `GET · POST /conversations`, `PATCH /conversations/:id` | |
-| `PUT · DELETE /conversations/:id/members/:userId` | Deleting yourself leaves |
+| `GET /servers/:id/search?q=&channelId=&before=` | Whole words, newest first, only in channels you can see |
 
-### files, media, search, notifications
+Phase 5 adds the same for conversations, together with `GET · POST /conversations`, `PATCH /conversations/:id` and `PUT · DELETE /conversations/:id/members/:userId`.
+
+### files, media, notifications
 | | |
 | --- | --- |
 | `POST /files`, `POST /files/:id/complete`, `GET /files/:id/url`, `DELETE /files/:id` | Signed upload, verification, signed download |
@@ -71,7 +72,6 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 | `PATCH · DELETE /channels/:id/voice/participants/:userId` | Server mute, disconnect |
 | `POST /conversations/:id/calls`, `POST /calls/:id/token`, `POST /calls/:id/decline`, `POST /calls/:id/leave` | |
 | `POST /media/webhook` signed by LiveKit | |
-| `GET /search?q=&type=messages\|servers\|channels\|conversations` | |
 | `GET /notifications`, `PUT /notifications/read`, `GET · PUT /notification-settings` | |
 | `POST /reports` | Report a user, message or server |
 
@@ -85,24 +85,14 @@ Platform administrators only: `GET /admin/reports`, `POST /admin/reports/:id/res
 
 The handshake carries `auth: { token }`. Before the token expires the client emits `session:refresh` with a new one, or the server disconnects it.
 
-**Client to server** (validated, rate limited, acknowledged):
+The server sends `ready` when every room is joined. The client then reads again what it shows, because nothing that happened before is repeated. A refused handshake fails with `UNAUTHENTICATED`.
 
-| Event | Payload |
-| --- | --- |
-| `session:refresh` | `token` |
-| `typing:start` | `channelId` or `conversationId` |
-| `presence:set` | `ONLINE`, `IDLE`, `DND` or `INVISIBLE` |
-| `presence:activity` | `idle: boolean` |
-
-**Server to client**:
+The client has one event, `session:refresh` with `{ token }`, answered with `{ ok }`. Everything else a person does goes through REST, where one guard, one validation and one rate limiter cover it.
 
 | Room | Events |
 | --- | --- |
-| `user` | `notification:created`, `notification:read`, `friend:request`, `friend:added`, `friend:removed`, `block:changed`, `conversation:added`, `conversation:removed`, `server:added`, `server:removed`, `access:changed`, `read:updated`, `call:ringing`, `call:stopped`, `settings:updated`, `presence:changed` |
-| `session` | `session:revoked` |
-| `server` | `server:updated`, `member:joined`, `member:left`, `member:updated`, `role:created`, `role:updated`, `role:deleted` |
-| `channel` | `channel:created`, `channel:updated`, `channel:deleted`, `voice:state` |
-| `channel`, `conversation` | `message:created`, `message:updated`, `message:deleted`, `reaction:added`, `reaction:removed`, `pin:changed`, `typing:started` |
-| `conversation` | `conversation:updated`, `call:updated` |
+| `server` | `server:changed` with the server's ID. Something in it changed, or what you can see of it. The client reads the server again. The event says nothing else, so it cannot tell anybody about a hidden channel |
+| `channel` | `message:created`, `message:updated` (also for pins and link previews), `message:deleted`, `reaction:added`, `reaction:removed`, `typing:started` |
+| `user` | `read:updated` |
 
-`access:changed` tells a client that its view of a server changed, and it refetches. It carries no channel names.
+Message events leave out reactions, because `mine` differs from person to person. Later phases add events for friends, conversations, presence, notifications and calls. The exact shapes are in `packages/shared/src/events.ts`.

@@ -41,7 +41,7 @@ The order is always server, then user. Deleting an account locks all of the pers
 | Deleted | Result |
 | --- | --- |
 | Account | The row stays as a tombstone: email, password, profile, devices and sessions are erased and the username is replaced. Messages keep an author shown as "Deleted user". Owned servers must be transferred or deleted first |
-| Server | Everything in it, by cascade. Stored files are queued for removal first |
+| Server | Everything in it, by cascade. Its files belong to no message then, and the hourly cleanup removes them |
 | Channel | Its messages, by cascade |
 | Category | Its channels move to the top level |
 | Message | The row stays with empty content, so replies and paging hold. Attachments are deleted |
@@ -52,7 +52,9 @@ The order is always server, then user. Deleting an account locks all of the pers
 
 ## Search
 
-`messages`, `servers` and `channels` have a GIN index on `to_tsvector('simple', …)`. The `simple` configuration is used, because content can be in any language. Users are matched by prefix on `username` and `displayName`. Every search query joins the caller's accessible channels or conversations, so nothing is filtered after the fact.
+`messages`, `servers` and `channels` have a GIN index on `to_tsvector('simple', …)`. The `simple` configuration is used, because content can be in any language. Users are matched by prefix on `username` and `displayName`. Every search names the channels the caller can see, so nothing is filtered after the fact.
+
+`messages` also has a partial index on messages that mention everyone, for counting unread mentions.
 
 ## Migrations
 
