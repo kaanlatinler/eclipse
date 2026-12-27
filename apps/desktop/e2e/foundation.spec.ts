@@ -1,60 +1,38 @@
-import { type ChildProcess, spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { join } from 'node:path';
-import {
-  _electron as electron,
-  type ElectronApplication,
-  expect,
-  type Page,
-  test,
-} from '@playwright/test';
+import { type ElectronApplication, expect, type Page, test } from '@playwright/test';
+import { Backend, launch, newProfile } from './harness.js';
 
-/** Runs the built app against the real API, which must be free to use this port. */
-const API_PORT = '4000';
-const desktopDir = join(import.meta.dirname, '..');
-const apiDir = join(desktopDir, '../api');
-
+const backend = new Backend();
 let app: ElectronApplication;
 let page: Page;
-let api: ChildProcess | undefined;
 
 test.beforeAll(async () => {
-  test.setTimeout(20_000);
-  // Never with --no-sandbox: these tests are about the sandbox. They cannot run as root.
-  app = await electron.launch({ args: [desktopDir] });
-  page = await app.firstWindow();
+  ({ app, page } = await launch(await newProfile()));
 });
 
 test.afterAll(async () => {
   await app.close();
-  if (api && api.exitCode === null) {
-    api.kill('SIGTERM');
-    await once(api, 'exit');
-  }
+  await backend.stop();
 });
 
 test('says when the server is unreachable, then connects once it is up', async () => {
   await expect(page.getByRole('heading', { name: 'Can’t reach Eclipse' })).toBeVisible();
-
-  api = spawn(process.execPath, ['--env-file-if-exists=../../.env', 'dist/main.js'], {
-    cwd: apiDir,
-    env: { ...process.env, API_PORT },
-    stdio: 'inherit',
+  await backend.start();
+  await expect(page.getByRole('heading', { name: 'Sign in to Eclipse' })).toBeVisible({
+    timeout: 10_000,
   });
-  await expect(page.getByRole('heading', { name: 'Connected' })).toBeVisible({ timeout: 20_000 });
 });
 
 test('gives the page no Node.js and only the bridge', async () => {
   const surface = await page.evaluate(() => ({
     require: typeof Reflect.get(window, 'require'),
     process: typeof Reflect.get(window, 'process'),
-    bridge: Object.keys(Reflect.get(window, 'eclipse') as object),
+    bridge: Object.keys(Reflect.get(window, 'eclipse')),
     origin: location.origin,
   }));
   expect(surface).toEqual({
     require: 'undefined',
     process: 'undefined',
-    bridge: ['getAppInfo'],
+    bridge: ['getAppInfo', 'signIn', 'signOut', 'getAccessToken'],
     origin: 'app://eclipse',
   });
 });

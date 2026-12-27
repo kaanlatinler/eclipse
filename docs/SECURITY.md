@@ -16,15 +16,16 @@ This describes the design. [STATUS.md](STATUS.md) says which parts are built and
 
 ## Authentication
 
-- **Passwords**: Argon2id, 19 MiB, 2 iterations, parallelism 1 or stronger, tuned on production hardware. Length 10 to 128. No composition rules.
-- **Access token**: JWT, 10 minutes, carries user and session ID, held in renderer memory. Each request also checks that the session is live, through a short Redis cache that revocation clears.
+- **Passwords**: Argon2id, 46 MiB, 1 iteration, parallelism 1. Length 10 to 128. No composition rules. Tune on production hardware.
+- **Access token**: JWT, 10 minutes, carries user and session ID, held in renderer memory. Every request also reads the session from PostgreSQL, so revoking one takes effect on the next request.
 - **Refresh token**: 256 random bits, stored as a SHA-256 hash, rotated on every use, 30-day sliding and 90-day absolute lifetime.
-- **Reuse detection**: a refresh token used twice revokes its whole session and writes an audit entry. The main process allows one refresh at a time, so a normal client never triggers it.
-- **Storage on the device**: the refresh token exists only in the main process, encrypted with Electron `safeStorage`. If Linux has no keyring, it stays in memory and the user signs in again after a restart. It is never written in plain text.
-- **Email tokens**: 256 random bits, stored hashed, single use. Verification lasts 24 hours, password reset 30 minutes. A reset revokes every session. Links carry the token in the URL fragment, so it stays out of server logs, and a mail scanner that opens the link does not consume it.
-- **Enumeration**: login, registration and reset give the same response, and do the same hashing work, whether or not the address exists. Registering an address that is taken sends its owner an email. Usernames are public by design.
-- **Throttling**: Redis counters per IP, per account, and per pair. Delay grows after repeated failures. There is no hard lockout, because that would let anyone lock out anyone.
+- **Reuse detection**: a refresh token used again revokes its whole session and writes an audit entry. There is one exception: for 30 seconds the previous token still works, because an answer can be lost on the way. The main process allows one refresh at a time.
+- **Storage on the device**: the refresh token exists only in the main process, encrypted with Electron `safeStorage` and bound to the API's address. If Linux has no keyring, it stays in memory, the app says so, and the user signs in again after a restart. It is never written in plain text.
+- **Emailed codes**: ten random characters (50 bits), typed into the app. Stored as an HMAC under a key derived from `AUTH_SECRET`, single use, and only the newest works. Verification lasts 24 hours, an email change one hour, a password reset 30 minutes. There are no links, so nothing leaks through logs or mail scanners. Verifying an address also needs the password of the registration, so nobody can slip their own registration under the owner's code. A reset revokes every session, and any change of credentials voids all codes.
+- **Enumeration**: registration, resend and reset give the same response whether or not the address exists, and do the work that differs in the background. Login does the same hashing work for unknown addresses, and treats an unverified account as a wrong password. Registering an address that is taken sends its owner an email. Usernames are public by design. Unverified accounts are deleted after 7 days.
+- **Throttling**: Redis counters per network, per account and per pair, counted before the attempt so that parallel guesses do not slip through. Waits double after repeated attempts. Limits that a stranger can use up for somebody else stay short, 30 seconds for signing in and 10 minutes for mail, so nobody is locked out for long. Someone with many networks can still keep such a wait going. IPv6 clients are counted per /64.
 - **Sensitive changes** (password, email, deactivation, deletion) require the current password.
+- **Audit**: sign-ins, failures, password and email changes, revocations and token reuse are recorded for 180 days, without secrets. Two lost refresh answers in a row look like token reuse and end the session.
 
 ### No cookies, no CSRF
 
@@ -92,4 +93,4 @@ Only `http` and `https` on ports 80 and 443. The host is resolved first, every a
 
 ## Secrets
 
-All secrets come from the environment and are validated at start. The API refuses to start in production with a missing, short or development value. Secrets, tokens, passwords and message content are never logged.
+All secrets come from the environment and are validated at start. Mail in production is refused unless the connection is encrypted. The API refuses to start in production with a missing, short or development value. Secrets, tokens, passwords and message content are never logged.

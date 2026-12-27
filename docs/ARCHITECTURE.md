@@ -23,7 +23,7 @@
 ```
 
 - **API** is a modular monolith. It is stateless, so it scales by adding instances. PostgreSQL is the source of truth.
-- **Redis** holds what can be lost: presence, voice occupancy, rate-limit counters, the session cache and the Socket.IO adapter.
+- **Redis** holds what can be lost: presence, voice occupancy, rate-limit counters and the Socket.IO adapter.
 - **LiveKit** carries all audio and video. The API issues tokens and controls rooms, and never touches media.
 - **Object storage** holds files. Clients transfer bytes directly with short-lived signed URLs.
 
@@ -46,7 +46,7 @@ Each module owns its tables. Another module reads or writes them only through th
 
 | Module | Owns |
 | --- | --- |
-| `auth` | Credentials, sessions, refresh tokens, devices, email tokens, throttling |
+| `auth` | Credentials, sessions, refresh tokens, devices, emailed codes. Also owns the credential and status columns of `users` |
 | `users` | Users, profiles, settings, search |
 | `social` | Friend requests, friendships, blocks, and the one `SocialPolicy` that decides who may contact whom |
 | `servers` | Servers, members, bans, invitations |

@@ -9,13 +9,17 @@ Node 24.9 or later within 24, pnpm 10.28 (`corepack enable`), and Docker with Co
 ```sh
 pnpm install
 pnpm run setup          # creates .env with random local secrets
-pnpm services:up        # PostgreSQL, Redis, S3 storage, LiveKit
+pnpm services:up        # PostgreSQL, Redis, S3 storage, LiveKit, Mailpit
 pnpm db:migrate
 pnpm dev:api            # http://127.0.0.1:4000
 pnpm dev:desktop        # in a second terminal
 ```
 
 The first `services:up` takes about a minute, because storage needs time before it accepts writes.
+
+Nothing leaves your machine: every email the API sends lands in Mailpit at http://127.0.0.1:8025. The codes for new accounts are there.
+
+After pulling a change that adds variables, compare `.env` with `.env.example`. `pnpm run setup` never changes an existing `.env`.
 
 ## Commands
 
@@ -35,6 +39,8 @@ sudo chown root apps/desktop/node_modules/electron/dist/chrome-sandbox
 sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
 ```
 
+On Linux the tests use the desktop keyring when there is one. Without one they check that the session is not saved.
+
 ## Environment variables
 
 `.env.example` lists them all with local values. The API validates its own at start and names what is wrong.
@@ -43,9 +49,11 @@ sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
 | --- | --- | --- |
 | `NODE_ENV` | API | `development`, `test` or `production`. Production enforces strong passwords and https origins |
 | `API_HOST`, `API_PORT` | API | Listen address |
-| `TRUSTED_PROXY_HOPS` | API | Number of reverse proxies in front. Must be exact, or client addresses are wrong |
+| `TRUSTED_PROXY_HOPS` | API | Number of reverse proxies in front. Must be exact, or client addresses are wrong. Required in production |
 | `ALLOWED_ORIGINS` | API | Exact origins that may call the API |
 | `DATABASE_URL`, `REDIS_URL` | API | Connection strings |
+| `AUTH_SECRET` | API | At least 43 random characters. Signs access tokens and protects emailed codes. Changing it ends every access token and code, not sessions |
+| `SMTP_URL`, `MAIL_FROM` | API | Outgoing mail |
 | `S3_*`, `LIVEKIT_*` | Tests, later the API | Storage and media access |
 | `ECLIPSE_API_URL` | Desktop build | Fixed into the build. Must be https unless it is a loopback address |
 

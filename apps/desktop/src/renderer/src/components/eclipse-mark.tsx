@@ -7,10 +7,10 @@ const MOON_OFFSET: Record<Phase, string> = {
 };
 
 /** The Eclipse mark. How far the disc covers the light shows the connection. */
-export function EclipseMark({ phase }: { phase: Phase }) {
+export function EclipseMark({ phase, className }: { phase: Phase; className?: string }) {
   const live = phase === 'total';
   return (
-    <svg viewBox="0 0 200 120" className="h-30 w-50" aria-hidden="true">
+    <svg viewBox="0 0 200 120" className={className} aria-hidden="true">
       <circle
         cx="100"
         cy="60"

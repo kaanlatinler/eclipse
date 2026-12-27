@@ -33,6 +33,9 @@ export class ApiErrorFilter implements ExceptionFilter {
       response.end();
       return;
     }
+    if (exception instanceof ApiError && exception.retryAfterSeconds) {
+      response.setHeader('Retry-After', exception.retryAfterSeconds);
+    }
     response.status(status).json(this.bodyOf(exception, status));
   }
 

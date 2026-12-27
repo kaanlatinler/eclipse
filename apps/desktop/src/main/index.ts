@@ -1,9 +1,13 @@
+import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { app, BrowserWindow, Menu, session } from 'electron';
+import { app, BrowserWindow, Menu, net, session } from 'electron';
 import { registerAppScheme, serveApp } from './app-protocol.js';
-import { APP_ORIGIN } from './config.js';
+import { Auth } from './auth.js';
+import { API_URL, APP_ORIGIN } from './config.js';
 import { registerIpc } from './ipc.js';
 import { restrictNavigation, restrictPermissions } from './security.js';
+import { SessionStore } from './session-store.js';
+import { systemCipher } from './system-cipher.js';
 
 // Only a development run may load the interface from a server.
 const devUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL'];
@@ -44,7 +48,19 @@ function start(): void {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
   restrictPermissions(session.defaultSession);
   serveApp(session.defaultSession, join(import.meta.dirname, '../renderer'));
-  registerIpc(devUrl);
+  const store = new SessionStore(join(app.getPath('userData'), 'session'), API_URL, systemCipher);
+  const auth = new Auth({
+    apiUrl: API_URL,
+    fetcher: (input, init) => net.fetch(input as string, init),
+    store,
+    deviceFile: join(app.getPath('userData'), 'device-id'),
+    device: {
+      name: hostname().slice(0, 100) || 'Unnamed computer',
+      platform: process.platform,
+      appVersion: app.getVersion(),
+    },
+  });
+  registerIpc({ auth, staysSignedIn: () => store.persists(), devUrl });
   createWindow();
   app.on('activate', () => {
     if (!mainWindow) createWindow();

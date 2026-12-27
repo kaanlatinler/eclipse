@@ -9,7 +9,7 @@ const envSchema = z
     API_HOST: z.string().min(1).default('127.0.0.1'),
     API_PORT: z.coerce.number().int().min(0).max(65535).default(4000),
     /** Reverse proxies in front of the API. Client addresses are wrong unless this is exact. */
-    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).optional(),
     /** Comma-separated. Compared exactly with the Origin header. */
     ALLOWED_ORIGINS: z
       .string()
@@ -17,9 +17,20 @@ const envSchema = z
       .pipe(z.array(z.string().regex(/^[a-z][a-z0-9+.-]*:\/\/[^/*\s]+$/i, 'not an origin')).min(1)),
     DATABASE_URL: postgresUrl,
     REDIS_URL: redisUrl,
+    /** Root of the keys that sign access tokens and protect emailed codes. */
+    AUTH_SECRET: z.string().min(43, 'needs at least 43 characters of random data'),
+    SMTP_URL: z.url({ protocol: /^smtps?$/ }),
+    MAIL_FROM: z.string().min(3),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
+    if (env.TRUSTED_PROXY_HOPS === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TRUSTED_PROXY_HOPS'],
+        message: 'must be set in production, or rate limits count every client as one',
+      });
+    }
     for (const key of ['DATABASE_URL', 'REDIS_URL'] as const) {
       if (decodeURIComponent(new URL(env[key]).password).length < 24) {
         ctx.addIssue({
@@ -29,6 +40,13 @@ const envSchema = z
         });
       }
     }
+    if (!URL.parse(env.SMTP_URL)?.password) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMTP_URL'],
+        message: 'needs a user name and password in production',
+      });
+    }
     if (env.ALLOWED_ORIGINS.some((origin) => origin.startsWith('http://'))) {
       ctx.addIssue({
         code: 'custom',
@@ -36,7 +54,8 @@ const envSchema = z
         message: 'must not contain http:// origins in production',
       });
     }
-  });
+  })
+  .transform((env) => ({ ...env, TRUSTED_PROXY_HOPS: env.TRUSTED_PROXY_HOPS ?? 0 }));
 
 export type Env = z.infer<typeof envSchema>;
 

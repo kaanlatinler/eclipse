@@ -6,6 +6,10 @@ const production = {
   ALLOWED_ORIGINS: 'app://eclipse',
   DATABASE_URL: `postgresql://eclipse:${password}@db:5432/eclipse`,
   REDIS_URL: `redis://:${password}@redis:6379`,
+  TRUSTED_PROXY_HOPS: '1',
+  AUTH_SECRET: 's'.repeat(43),
+  SMTP_URL: 'smtps://user:pass@mail.example',
+  MAIL_FROM: 'Eclipse <no-reply@eclipse.example>',
 };
 
 describe('parseEnv', () => {
@@ -19,6 +23,9 @@ describe('parseEnv', () => {
     ['a missing database URL', { DATABASE_URL: undefined }, 'DATABASE_URL'],
     ['a weak database password', { DATABASE_URL: 'postgresql://e:dev@db/e' }, 'DATABASE_URL'],
     ['a Redis without a password', { REDIS_URL: 'redis://redis:6379' }, 'REDIS_URL'],
+    ['an unstated proxy', { TRUSTED_PROXY_HOPS: undefined }, 'TRUSTED_PROXY_HOPS'],
+    ['a short secret', { AUTH_SECRET: 'secret' }, 'AUTH_SECRET'],
+    ['mail without a login', { SMTP_URL: 'smtp://mail.example' }, 'SMTP_URL'],
     ['a wildcard origin', { ALLOWED_ORIGINS: '*' }, 'ALLOWED_ORIGINS'],
     ['an http origin', { ALLOWED_ORIGINS: 'http://localhost:5173' }, 'ALLOWED_ORIGINS'],
     ['an origin with a path', { ALLOWED_ORIGINS: 'https://a.example/x' }, 'ALLOWED_ORIGINS'],
