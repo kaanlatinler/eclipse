@@ -66,6 +66,8 @@ test('an invitation link shows the server, and joins only after a click', async 
 test('closing the window leaves the app running if the person wants that', async () => {
   await ben.button('Your account').click();
   const settings = ben.page.getByRole('region', { name: 'This computer' });
+  // On Windows and macOS it is on from the start, and only a change is saved.
+  await settings.getByLabel(/^Keep running/).uncheck();
   await settings.getByLabel(/^Keep running/).check();
   await expect.poll(async () => (await preferences()).keepRunning).toBe(true);
   await ben.app.evaluate(({ BrowserWindow }) => {

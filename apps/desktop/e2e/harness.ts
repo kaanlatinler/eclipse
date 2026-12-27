@@ -167,6 +167,10 @@ export async function launch(profile: string): Promise<{ app: ElectronApplicatio
     app.on('close', () => {
       rmSync(sound, { force: true });
     });
+    // macOS asks the person whether the app may use the camera, and here nobody can answer.
+    await app.evaluate(({ systemPreferences }) => {
+      systemPreferences.askForMediaAccess = () => Promise.resolve(true);
+    });
   }
   return { app, page: await app.firstWindow() };
 }
