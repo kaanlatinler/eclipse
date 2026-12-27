@@ -3,11 +3,19 @@ import type { ServerEvent, ServerEventData } from '@eclipse/shared';
 
 export type Room = `channel:${string}` | `server:${string}` | `user:${string}`;
 
+export interface ServerChange {
+  serverId: string;
+  /** People who were not members before, and so are not listening yet. */
+  joined: readonly string[];
+  /** Whether it can change who sees what. */
+  access: boolean;
+}
+
 /** What the live connections can do. The gateway provides it once it is running. */
 export interface RealtimeConnections {
   emit(room: Room, event: ServerEvent, data: unknown): void;
   /** Works out again who may listen to what in a server, and then tells its members. */
-  serverChanged(serverId: string, joined: readonly string[]): Promise<void>;
+  serverChanged(change: ServerChange): Promise<void>;
   /** Hangs up on every device whose session has ended. */
   sessionsChanged(userId: string): Promise<void>;
 }
@@ -40,9 +48,11 @@ export class RealtimePublisher {
     this.connections?.emit(`user:${userId}`, event, data);
   }
 
-  /** `joined` names people who were not members before, and so are not listening yet. */
-  async serverChanged(serverId: string, joined: readonly string[] = []): Promise<void> {
-    await this.connections?.serverChanged(serverId, joined);
+  async serverChanged(
+    serverId: string,
+    { joined = [], access = true }: Partial<Omit<ServerChange, 'serverId'>> = {},
+  ): Promise<void> {
+    await this.connections?.serverChanged({ serverId, joined, access });
   }
 
   async sessionsChanged(userId: string): Promise<void> {

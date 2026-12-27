@@ -112,10 +112,13 @@ export class MessagesService {
     try {
       id = await this.prisma.$transaction(async (tx) => {
         await this.files.claim(userId, attachmentIds, tx);
-        const { userIds, everyone } = await this.mentionsIn(content, place, tx);
         // IDs grow with time. One message after another per channel means that they also become
         // visible in that order, so nobody who reads up to an ID can miss a smaller one.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${channelId}, 1))`;
+        // Again after the wait, which may have cost the sender their access.
+        const now = await this.permissions.forChannel(userId, channelId, tx);
+        requireWrite(now);
+        const { userIds, everyone } = await this.mentionsIn(content, now, tx);
         if (
           replyToId &&
           !(await tx.message.findFirst({ where: { id: replyToId, channelId, deletedAt: null } }))
@@ -154,10 +157,11 @@ export class MessagesService {
   }
 
   async edit(userId: string, messageId: string, content: string): Promise<Message> {
-    const place = await this.placeOf(userId, messageId);
+    await this.placeOf(userId, messageId);
     await this.throttle.pace(CHANGE, userId);
-    await this.prisma.$transaction(async (tx) => {
+    const place = await this.prisma.$transaction(async (tx) => {
       const row = await lockMessage(messageId, tx);
+      const place = await this.placeOf(userId, messageId, tx);
       if (row.authorId !== userId) throw forbidden('You can only edit your own messages');
       requireWrite(place);
       if (content === '' && row._count.attachments === 0) {
@@ -181,6 +185,7 @@ export class MessagesService {
           linkPreviews: { deleteMany: {} },
         },
       });
+      return place;
     });
     const message = await this.one(messageId, place);
     this.announce('message:updated', message);
@@ -190,10 +195,11 @@ export class MessagesService {
 
   /** The row stays, without content, so that answers to it still make sense. */
   async delete(userId: string, messageId: string): Promise<void> {
-    const { channel, access, permissions } = await this.placeOf(userId, messageId);
+    const { channel } = await this.placeOf(userId, messageId);
     await this.throttle.pace(CHANGE, userId);
     const fileIds = await this.prisma.$transaction(async (tx) => {
       const { authorId } = await lockMessage(messageId, tx);
+      const { access, permissions } = await this.placeOf(userId, messageId, tx);
       if (authorId !== userId) {
         if (!permissions.has('MANAGE_MESSAGES')) {
           throw forbidden('You can only delete your own messages');
@@ -235,13 +241,13 @@ export class MessagesService {
   }
 
   /** Where a message is, for somebody who can see it. */
-  async placeOf(userId: string, messageId: string): Promise<ChannelAccess> {
-    const message = await this.prisma.message.findFirst({
+  async placeOf(userId: string, messageId: string, db: Db = this.prisma): Promise<ChannelAccess> {
+    const message = await db.message.findFirst({
       where: { id: messageId, deletedAt: null },
       select: { channelId: true },
     });
     if (!message?.channelId) throw new NotFoundException();
-    return this.permissions.forChannel(userId, message.channelId);
+    return this.permissions.forChannel(userId, message.channelId, db);
   }
 
   async one(id: string, { channel, access }: ChannelAccess): Promise<Message> {

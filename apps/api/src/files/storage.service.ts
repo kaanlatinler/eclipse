@@ -4,7 +4,7 @@ import {
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadBucketCommand,
-  ListObjectsV2Command,
+  paginateListObjectsV2,
   PutObjectCommand,
   S3Client,
   S3ServiceException,
@@ -132,14 +132,14 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
       throw new Error(`Storage kept ${Errors.length} objects: ${Errors[0]?.Code}`);
   }
 
-  /** Up to 1000 keys under `Prefix` that were last written before `before`. */
-  async listOld(Prefix: string, before: Date): Promise<string[]> {
-    const { Contents = [] } = await this.client.send(
-      new ListObjectsV2Command({ Bucket: this.Bucket, Prefix }),
-    );
-    return Contents.flatMap(({ Key, LastModified }) =>
-      Key && LastModified && LastModified < before ? [Key] : [],
-    );
+  /** Keys under `Prefix` that were last written before `before`, up to 1000 at a time. */
+  async *listOld(Prefix: string, before: Date): AsyncGenerator<string[]> {
+    const pages = paginateListObjectsV2({ client: this.client }, { Bucket: this.Bucket, Prefix });
+    for await (const { Contents = [] } of pages) {
+      yield Contents.flatMap(({ Key, LastModified }) =>
+        Key && LastModified && LastModified < before ? [Key] : [],
+      );
+    }
   }
 }
 

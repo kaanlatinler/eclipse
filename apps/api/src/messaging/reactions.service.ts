@@ -29,14 +29,15 @@ export class ReactionsService {
   ) {}
 
   async react(userId: string, messageId: string, emoji: string, on: boolean): Promise<void> {
-    const { channel, permissions } = await this.messages.placeOf(userId, messageId);
-    // Taking one back is always fine.
-    if (on && !permissions.has('SEND_MESSAGES')) {
-      throw forbidden('You can’t react in this channel');
-    }
+    const { channel } = await this.messages.placeOf(userId, messageId);
     await this.throttle.pace(REACT, userId);
     const changed = await this.prisma.$transaction(async (tx) => {
       await lockMessage(messageId, tx);
+      const { permissions } = await this.messages.placeOf(userId, messageId, tx);
+      // Taking one back is always fine.
+      if (on && !permissions.has('SEND_MESSAGES')) {
+        throw forbidden('You can’t react in this channel');
+      }
       const reaction = { messageId, userId, emoji };
       if (!on) return (await tx.messageReaction.deleteMany({ where: reaction })).count > 0;
       const used = await tx.messageReaction.groupBy({ by: ['emoji'], where: { messageId } });
@@ -61,12 +62,12 @@ export class ReactionsService {
   async pin(userId: string, messageId: string, on: boolean): Promise<void> {
     const place = await this.messages.placeOf(userId, messageId);
     const channelId = place.channel.id;
-    requirePermission(place, 'MANAGE_MESSAGES');
     await this.throttle.pace(REACT, userId);
     const changed = await this.prisma.$transaction(async (tx) => {
       // The limit counts the whole channel.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${channelId}, 2))`;
       await lockMessage(messageId, tx);
+      requirePermission(await this.messages.placeOf(userId, messageId, tx), 'MANAGE_MESSAGES');
       if (!on) return (await tx.pinnedMessage.deleteMany({ where: { messageId } })).count > 0;
       if (await tx.pinnedMessage.findUnique({ where: { messageId } })) return false;
       if ((await tx.pinnedMessage.count({ where: { message: { channelId } } })) >= MAX_PINS) {

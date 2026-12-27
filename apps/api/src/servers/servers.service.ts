@@ -77,7 +77,7 @@ export class ServersService {
       await this.channels.createDefaults(id, tx);
       return this.describe(await this.permissions.forServer(userId, id, tx), tx);
     });
-    await this.realtime.serverChanged(server.id, [userId]);
+    await this.realtime.serverChanged(server.id, { joined: [userId] });
     return server;
   }
 

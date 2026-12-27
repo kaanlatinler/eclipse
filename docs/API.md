@@ -85,13 +85,13 @@ Platform administrators only: `GET /admin/reports`, `POST /admin/reports/:id/res
 
 The handshake carries `auth: { token }`. Before the token expires the client emits `session:refresh` with a new one, or the server disconnects it.
 
-The server sends `ready` when every room is joined. The client then reads again what it shows, because nothing that happened before is repeated. A refused handshake fails with `UNAUTHENTICATED`.
+The server sends `ready` when every room is joined. The client then reads again what it shows, because nothing that happened before is repeated. A refused handshake fails with `UNAUTHENTICATED`, or with `BUSY` when somebody has more than 20 connections or opens them too fast. A transport carries one socket and closes with it.
 
 The client has one event, `session:refresh` with `{ token }`, answered with `{ ok }`. Everything else a person does goes through REST, where one guard, one validation and one rate limiter cover it.
 
 | Room | Events |
 | --- | --- |
-| `server` | `server:changed` with the server's ID. Something in it changed, or what you can see of it. The client reads the server again. The event says nothing else, so it cannot tell anybody about a hidden channel |
+| `server` | `server:changed` with the server's ID, at most once a second. Something in it changed, or what you can see of it. The client reads the server again. The event says nothing else, so it cannot tell anybody about a hidden channel |
 | `channel` | `message:created`, `message:updated` (also for pins and link previews), `message:deleted`, `reaction:added`, `reaction:removed`, `typing:started` |
 | `user` | `read:updated` |
 

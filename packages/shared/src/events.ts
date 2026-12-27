@@ -33,7 +33,6 @@ export type ServerEventData<Event extends ServerEvent> = z.infer<(typeof serverE
 export const clientEvents = {
   /** A newer access token of the same session. Without one the server hangs up at expiry. */
   'session:refresh': z.object({ token: z.string().max(2048) }),
-  'typing:start': z.object({ channelId: idSchema }),
 } as const;
 export type ClientEvent = keyof typeof clientEvents;
 
@@ -42,3 +41,5 @@ export const ackSchema = z.object({ ok: z.boolean() });
 
 /** The reason a connection is refused. The client renews its token and tries again. */
 export const SOCKET_UNAUTHENTICATED = 'UNAUTHENTICATED';
+/** Too many connections, or something behind the server fails. The client waits longer. */
+export const SOCKET_BUSY = 'BUSY';

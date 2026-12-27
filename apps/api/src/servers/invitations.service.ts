@@ -136,7 +136,7 @@ export class InvitationsService {
       await tx.serverMember.create({ data: { serverId, userId } });
       await tx.invitation.update({ where: { id }, data: { useCount: { increment: 1 } } });
     });
-    await this.realtime.serverChanged(serverId, [userId]);
+    await this.realtime.serverChanged(serverId, { joined: [userId] });
     return serverId;
   }
 

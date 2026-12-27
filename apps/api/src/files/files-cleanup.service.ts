@@ -10,6 +10,7 @@ import { StorageService } from './storage.service.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+const INTERVAL_MS = HOUR_MS / 4;
 
 /**
  * Removes files that nobody sent within a day, and those whose message went away with its
@@ -31,7 +32,7 @@ export class FilesCleanupService implements OnApplicationBootstrap, OnModuleDest
       this.run().catch((error: unknown) => {
         this.logger.error('Cleanup failed', error instanceof Error ? error.stack : String(error));
       });
-    }, HOUR_MS).unref();
+    }, INTERVAL_MS).unref();
   }
 
   onModuleDestroy(): void {
@@ -42,7 +43,14 @@ export class FilesCleanupService implements OnApplicationBootstrap, OnModuleDest
     const before = new Date(Date.now() - DAY_MS);
     for (;;) {
       const unused = await this.prisma.storedFile.findMany({
-        where: { purpose: 'ATTACHMENT', attachment: null, createdAt: { lt: before } },
+        where: {
+          purpose: 'ATTACHMENT',
+          attachment: null,
+          OR: [
+            { createdAt: { lt: before } },
+            { status: 'DISCARDED', createdAt: { lt: FilesService.uploadsEndedBefore() } },
+          ],
+        },
         select: { id: true },
         orderBy: { createdAt: 'asc' },
         take: 100,
@@ -51,6 +59,8 @@ export class FilesCleanupService implements OnApplicationBootstrap, OnModuleDest
       if ((await this.files.discard(unused.map(({ id }) => id))) === 0) break;
     }
     // Somebody may have uploaded a second time after the first was checked.
-    await this.storage.delete(await this.storage.listOld('uploads/', before));
+    for await (const keys of this.storage.listOld('uploads/', before)) {
+      await this.storage.delete(keys);
+    }
   }
 }

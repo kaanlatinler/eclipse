@@ -1,5 +1,6 @@
+import type { LookupAddress } from 'node:dns';
 import type { LookupFunction } from 'node:net';
-import { lookup as resolve } from 'node:dns';
+import { Resolver } from 'node:dns/promises';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import { Parser } from 'htmlparser2';
@@ -8,6 +9,17 @@ import ipaddr from 'ipaddr.js';
 const TIMEOUT_MS = 5_000;
 const MAX_BYTES = 512 * 1024;
 const MAX_REDIRECTS = 3;
+/** Anything else means that the head of the page is over. */
+const HEAD_TAGS = new Set(
+  'html head title meta link script style base noscript template'.split(' '),
+);
+/** The parser takes longer for each tag that is still open, and only the page closes them. */
+const MAX_TAGS = 1_000;
+/** Public by their range, but not on the internet: old IPv4 inside IPv6, and Azure's own host. */
+const RESERVED: [ipaddr.IPv4 | ipaddr.IPv6, number][] = [
+  [ipaddr.parse('::'), 96],
+  [ipaddr.parse('168.63.129.16'), 32],
+];
 
 export interface Page {
   title: string | null;
@@ -18,16 +30,53 @@ export interface Page {
 export interface Rules {
   allowsPort(port: string): boolean;
   allowsAddress(address: string): boolean;
+  resolve(host: string, signal: AbortSignal): Promise<LookupAddress[]>;
 }
 
 /** The public internet, and nothing that only this server can reach. */
 export const PUBLIC_INTERNET: Rules = {
   // Empty means the default port of the scheme.
   allowsPort: (port) => port === '',
-  allowsAddress: (address) =>
-    // `process` unwraps IPv4 inside IPv6. Every special range has a name other than unicast.
-    ipaddr.isValid(address) && ipaddr.process(address).range() === 'unicast',
+  allowsAddress: (address) => {
+    if (!ipaddr.isValid(address)) return false;
+    // Unwraps IPv4 inside IPv6. Every special range has a name other than unicast.
+    const parsed = ipaddr.process(address);
+    return (
+      parsed.range() === 'unicast' &&
+      !RESERVED.some(([net, bits]) => parsed.kind() === net.kind() && parsed.match(net, bits))
+    );
+  },
+  resolve: (host, signal) => resolveName(host, signal),
 };
+
+/**
+ * Asks the name server directly. `dns.lookup` would occupy one of the few threads that the whole
+ * process shares, for as long as somebody's name server likes to keep us waiting.
+ */
+export async function resolveName(
+  host: string,
+  signal: AbortSignal,
+  servers?: string[],
+): Promise<LookupAddress[]> {
+  const resolver = new Resolver({ timeout: 2_000, tries: 2 });
+  if (servers) resolver.setServers(servers);
+  const cancel = () => {
+    resolver.cancel();
+  };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    const answers = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
+    const found = answers.flatMap((answer, index) =>
+      answer.status === 'fulfilled'
+        ? answer.value.map((address) => ({ address, family: index === 0 ? 4 : 6 }))
+        : [],
+    );
+    if (found.length === 0) throw new Error('This name has no address');
+    return found;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
 
 /**
  * Reads what a web page says about itself. People choose the address, so it could point into our
@@ -65,17 +114,21 @@ function isAllowed(url: URL, rules: Rules): boolean {
 
 function request(url: URL, rules: Rules, signal: AbortSignal): Promise<http.IncomingMessage> {
   const lookup: LookupFunction = (host, options, done) => {
-    resolve(host, { all: true }, (error, addresses) => {
-      if (error) {
-        done(error, []);
-      } else if (addresses.every(({ address }) => rules.allowsAddress(address))) {
-        // Which form Node expects depends on whether it wants to choose between them itself.
-        if (options.all) done(null, addresses);
-        else done(null, addresses[0]?.address ?? '', addresses[0]?.family);
-      } else {
-        done(new Error('This name leads to an address that is not public'), []);
-      }
-    });
+    rules.resolve(host, signal).then(
+      (addresses) => {
+        if (!addresses.every(({ address }) => rules.allowsAddress(address))) {
+          done(new Error('This name leads to an address that is not public'), []);
+        } else if (options.all) {
+          // Which form Node expects depends on whether it wants to choose between them itself.
+          done(null, addresses);
+        } else {
+          done(null, addresses[0]?.address ?? '', addresses[0]?.family);
+        }
+      },
+      (error: unknown) => {
+        done(error as Error, []);
+      },
+    );
   };
   return new Promise((succeed, fail) => {
     const { get } = url.protocol === 'https:' ? https : http;
@@ -101,21 +154,30 @@ async function parse(response: http.IncomingMessage): Promise<Page | null> {
   const meta = new Map<string, string>();
   let title = '';
   let inTitle = false;
+  let tags = 0;
   const head = { ended: false };
+  const end = () => {
+    head.ended = true;
+    // Stops in the middle of what it was given.
+    parser.pause();
+  };
   const parser = new Parser({
     onopentag(name, { property, name: key = property, content }) {
+      if (!HEAD_TAGS.has(name) || ++tags > MAX_TAGS) {
+        end();
+        return;
+      }
       if (name === 'title' && title === '') inTitle = true;
       if (name === 'meta' && key && content && !meta.has(key.toLowerCase())) {
         meta.set(key.toLowerCase(), content);
       }
-      if (name === 'body') head.ended = true;
     },
     ontext(text) {
       if (inTitle && title.length < 1000) title += text;
     },
     onclosetag(name) {
       if (name === 'title') inTitle = false;
-      if (name === 'head') head.ended = true;
+      if (name === 'head') end();
     },
   });
   const decoder = new TextDecoder(charsetOf(response.headers['content-type']));

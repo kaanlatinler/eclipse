@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -13,14 +13,18 @@ import {
   messageSchema,
   searchResultSchema,
   serverEvents,
+  SOCKET_BUSY,
   unreadSchema,
   uploadSchema,
 } from '@eclipse/shared';
+import type { Redis } from 'ioredis';
 import type { Response } from 'supertest';
 import { AccessTokenService } from '../src/auth/access-token.service.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { FilesCleanupService } from '../src/files/files-cleanup.service.js';
+import { StorageService } from '../src/files/storage.service.js';
 import { LinkPreviewsService } from '../src/messaging/link-previews.service.js';
+import { RealtimeGateway } from '../src/realtime/realtime.gateway.js';
 import { createTestApp } from './create-test-app.js';
 import { Listener, until } from './listener.js';
 import { idOf, PASSWORD, Person } from './person.js';
@@ -155,6 +159,94 @@ describe('messaging', () => {
       await listener.closed();
     });
 
+    it('limits connections, however they are opened', async () => {
+      const kaan = await join();
+      const token = kaan.tokens?.accessToken;
+      const many = Array.from({ length: 30 }, () => new Listener(app, token));
+      listeners.push(...many);
+      const states = await Promise.all(
+        many.map(
+          ({ socket }) =>
+            new Promise<string>((done) => {
+              socket.once('connect', () => {
+                done('connected');
+              });
+              socket.once('connect_error', ({ message }) => {
+                done(message);
+              });
+            }),
+        ),
+      );
+      expect(states.filter((state) => state === 'connected')).toHaveLength(20);
+      expect(states.filter((state) => state === SOCKET_BUSY)).toHaveLength(10);
+
+      // Places become free again.
+      for (const { socket } of many) socket.disconnect();
+      await until(async () => {
+        const next = new Listener(app, token);
+        listeners.push(next);
+        return new Promise<boolean>((done) => {
+          next.socket.once('connect', () => {
+            done(true);
+          });
+          next.socket.once('connect_error', () => {
+            done(false);
+          });
+        });
+      });
+    });
+
+    it('allows one socket per transport, and ends the transport with it', async () => {
+      const kaan = await join();
+      const { port } = app.getHttpServer().address() as AddressInfo;
+      const raw = new WebSocket(`ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`);
+      const received: string[] = [];
+      raw.addEventListener('message', ({ data }) => received.push(String(data)));
+      await until(() => received.length > 0);
+      for (let i = 0; i < 50; i++)
+        raw.send(`40${JSON.stringify(kaan.tokens && { token: kaan.tokens.accessToken })}`);
+      await until(() => raw.readyState === WebSocket.CLOSED);
+      expect(received.filter((packet) => packet.startsWith('40')).length).toBeLessThan(2);
+    });
+
+    it('survives losing Redis, and then lets nobody keep what they lost', async () => {
+      const { owner, kaan, path } = await setup();
+      const listener = await listen(kaan, other);
+      const { sender } = app.get<unknown, { sender: Redis }>(RealtimeGateway);
+      sender.disconnect();
+      await owner.send('delete', `${path}/members/${idOf(kaan)}`).expect(204);
+      await sender.connect();
+      await listener.closed();
+    });
+
+    it('works out the rooms again whenever it is extended', async () => {
+      const { owner, kaan, id, room } = await setup();
+      const listener = await listen(kaan);
+      // Behind the back of the application, like a signal that got lost.
+      await prisma.serverMember.delete({
+        where: { serverId_userId: { serverId: id, userId: idOf(kaan) } },
+      });
+      await listener.socket.emitWithAck('session:refresh', { token: kaan.tokens?.accessToken });
+      await say(owner, room, 'private');
+      await listener.socket.emitWithAck('session:refresh', {});
+      expect(listener.all('message:created')).toEqual([]);
+    });
+
+    it('is not flooded by somebody who changes something again and again', async () => {
+      const { kaan, mira, path } = await setup();
+      const listener = await listen(mira);
+      const before = Date.now();
+      const answers = await Promise.all(
+        Array.from({ length: 100 }, (_, i) =>
+          kaan.send('patch', `${path}/members/${idOf(kaan)}`, { nickname: `K${i}` }),
+        ),
+      );
+      const counts = Map.groupBy(answers, ({ status }) => status);
+      expect([...counts.keys()].sort()).toEqual([204, 429]);
+      const seconds = (Date.now() - before) / 1000;
+      expect(listener.all('server:changed').length).toBeLessThanOrEqual(seconds + 2);
+    });
+
     it('ignores every other event, so nobody can ask for a room', async () => {
       const server = await setup();
       const outsider = await join();
@@ -249,6 +341,23 @@ describe('messaging', () => {
 
       // Somebody else's nonce means nothing to me.
       expect((await say(kaan, room, body)).author.id).toBe(idOf(kaan));
+    });
+
+    it('refuses somebody who lost access while the message waited', async () => {
+      const { owner, kaan, room, path } = await setup();
+      const waiting = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${room.id}, 1))`;
+        const answer = send(kaan, room, 'too late').then((response) => response);
+        await until(async () => {
+          const [locks] = await prisma.$queryRaw<{ count: bigint }[]>`
+            SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+          return Number(locks?.count) > 0;
+        });
+        await owner.send('delete', `${path}/members/${idOf(kaan)}`).expect(204);
+        return { answer };
+      });
+      expect((await waiting.answer).status).toBe(404);
+      expect((await page(owner, room)).items).toEqual([]);
     });
 
     it('refuses what is empty, too long or cannot be shown', async () => {
@@ -504,6 +613,8 @@ describe('messaging', () => {
     expect(await search(owner, 'q=eclipse')).toHaveLength(2);
     expect(await search(owner, `q=eclipse&channelId=${secret.id}`)).toHaveLength(1);
     expect(await search(owner, `q=${encodeURIComponent(`') | !( & :* "`)}`)).toEqual([]);
+    // Everything without a word would be almost everything.
+    expect(await search(owner, 'q=-nothing')).toEqual([]);
     await kaan.send('get', `${path}/search?q=a`).expect(400);
   });
 
@@ -550,7 +661,7 @@ describe('messaging', () => {
       const url = await urlOf(kaan, file);
       await owner.send('delete', `/messages/${message.id}`).expect(204);
       expect((await fetch(url)).status).toBe(404);
-      expect(await prisma.storedFile.findUnique({ where: { id: file.id } })).toBeNull();
+      await complete(owner, file.id).expect(404);
     });
 
     it('refuses other types, sizes and disguises', async () => {
@@ -628,6 +739,29 @@ describe('messaging', () => {
       await declare(kaan, 'a.png', 10).expect(201);
     });
 
+    it('counts a file until its upload URL has ended, even if it was taken back', async () => {
+      const kaan = await join();
+      const { id, store } = await put(kaan, 'dot.png', PNG);
+      await prisma.storedFile.update({
+        where: { id },
+        data: { sizeBytes: 1024 * 1024 * 1024 - 5 },
+      });
+      await kaan.send('delete', `/files/${id}`).expect(204);
+      await kaan.send('delete', `/files/${id}`).expect(404);
+      expect((await store(PNG)).status).toBe(200);
+      expect(codeOf(await declare(kaan, 'a.png', 10).expect(409))).toBe('STORAGE_FULL');
+
+      const { storageKey } = await prisma.storedFile.update({
+        where: { id },
+        data: { createdAt: new Date(Date.now() - 17 * 60 * 1000) },
+      });
+      const storage = app.get(StorageService);
+      expect((await storage.peek(storageKey, 8)).size).toBe(PNG.length);
+      await app.get(FilesCleanupService).run();
+      await expect(storage.peek(storageKey, 8)).rejects.toThrow();
+      await declare(kaan, 'a.png', 10).expect(201);
+    });
+
     it('cleans up what was never sent, and what lost its channel', async () => {
       const { owner, kaan, room } = await setup();
       const [unsent, lost, fresh] = [await upload(kaan), await upload(kaan), await upload(kaan)];
@@ -669,7 +803,7 @@ describe('messaging', () => {
       const { kaan, mira, room } = await setup();
       const previews = app.get(LinkPreviewsService);
       const { rules } = previews;
-      previews.rules = { allowsPort: () => true, allowsAddress: () => true };
+      previews.rules = { ...rules, allowsPort: () => true, allowsAddress: () => true };
       try {
         const listener = await listen(mira);
         const page = `${address}/${randomUUID()}`;
@@ -685,6 +819,17 @@ describe('messaging', () => {
         await say(kaan, room, page);
         await listener.next('message:updated');
         expect(hits).toHaveLength(1);
+
+        // The address is forgotten with the last message that has it.
+        const { items } = messagePageSchema.parse(
+          (await kaan.send('get', `/channels/${room.id}/messages`).expect(200)).body,
+        );
+        for (const { id } of items) await kaan.send('delete', `/messages/${id}`).expect(204);
+        const stored = { where: { url: page } };
+        expect(await prisma.linkPreview.count(stored)).toBe(1);
+        await prisma.linkPreview.updateMany({ ...stored, data: { fetchedAt: new Date(0) } });
+        await previews.forgetUnused();
+        expect(await prisma.linkPreview.count(stored)).toBe(0);
       } finally {
         previews.rules = rules;
       }
@@ -693,8 +838,12 @@ describe('messaging', () => {
     it('never touch the network of the server', async () => {
       const { kaan, room } = await setup();
       const message = await say(kaan, room, `${address}/${randomUUID()}`);
-      const url = message.content;
-      await until(async () => (await prisma.linkPreview.count({ where: { url } })) === 1);
+      const urlHash = createHash('sha256').update(message.content).digest();
+      await until(async () => (await prisma.linkPreview.count({ where: { urlHash } })) === 1);
+      // Nor is the address kept.
+      expect(await prisma.linkPreview.findUnique({ where: { urlHash } })).toMatchObject({
+        url: '',
+      });
       expect(hits).toEqual([]);
     });
   });

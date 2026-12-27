@@ -11,6 +11,10 @@ import { PrismaService } from '../database/prisma.service.js';
 import type { Channel, ChannelPermission, Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
+import { Turns } from '../realtime/turns.js';
+import { ThrottleService } from '../throttle/throttle.service.js';
+
+const CHANGE = { name: 'server-change', burst: 60, everyMs: 1_000 };
 
 /** One member's standing in one server, read at one moment. */
 export interface Access {
@@ -53,9 +57,13 @@ type StoredMember = Prisma.ServerMemberGetPayload<{ include: typeof withRoles }>
  */
 @Injectable()
 export class PermissionService {
+  /** Changes to one server wait here for each other, without holding a database connection. */
+  private readonly turns = new Turns();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimePublisher,
+    private readonly throttle: ThrottleService,
   ) {}
 
   async forServer(userId: string, serverId: string, db: Db = this.prisma): Promise<Access> {
@@ -180,18 +188,23 @@ export class PermissionService {
   /**
    * Runs a change to roles, members or channels. All such changes in a server happen one after
    * another, and `access` is read once it is this one's turn, so a right that was just taken
-   * away no longer counts. Afterwards the members' connections are brought up to date.
+   * away no longer counts. Afterwards the members' connections are brought up to date, which costs
+   * less if the change cannot affect who sees what.
    */
   async change<Result>(
     userId: string,
     serverId: string,
     run: (tx: Db, access: Access) => Promise<Result>,
+    affects: { access: boolean } = { access: true },
   ): Promise<Result> {
-    const result = await this.prisma.$transaction(async (tx) => {
-      await lockServer(serverId, tx);
-      return run(tx, await this.forServer(userId, serverId, tx));
-    });
-    await this.realtime.serverChanged(serverId);
+    await this.throttle.pace(CHANGE, userId);
+    const result = await this.turns.take([serverId], () =>
+      this.prisma.$transaction(async (tx) => {
+        await lockServer(serverId, tx);
+        return run(tx, await this.forServer(userId, serverId, tx));
+      }),
+    );
+    await this.realtime.serverChanged(serverId, affects);
     return result;
   }
 
@@ -203,12 +216,9 @@ export class PermissionService {
   ): Promise<Result> {
     const channel = await this.prisma.channel.findUnique({ where: { id: channelId } });
     if (!channel) throw new NotFoundException();
-    const result = await this.prisma.$transaction(async (tx) => {
-      await lockServer(channel.serverId, tx);
-      return run(tx, await this.forChannel(userId, channelId, tx));
-    });
-    await this.realtime.serverChanged(channel.serverId);
-    return result;
+    return this.change(userId, channel.serverId, async (tx) =>
+      run(tx, await this.forChannel(userId, channelId, tx)),
+    );
   }
 }
 

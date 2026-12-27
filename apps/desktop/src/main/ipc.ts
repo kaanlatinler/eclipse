@@ -3,10 +3,10 @@ import { credentialsSchema } from '@eclipse/shared';
 import { z } from 'zod';
 import { type EclipseBridge, IpcChannel } from '../shared/ipc.js';
 import type { Auth } from './auth.js';
-import { API_URL, STORAGE_ORIGIN } from './config.js';
+import { API_URL, STORAGE_URL } from './config.js';
 import { isTrustedSender } from './security.js';
 
-const storageUrl = z.url().refine((url) => new URL(url).origin === STORAGE_ORIGIN);
+const storageUrl = z.url().refine((url) => new URL(url).href.startsWith(STORAGE_URL));
 
 export interface IpcOptions {
   auth: Auth;

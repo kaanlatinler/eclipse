@@ -36,8 +36,8 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - The whole account flow in the built desktop app, with and without a system keyring, including restarts and a lost connection.
 - Servers: every endpoint as an outsider (404) and as a plain member (403), role hierarchy and grants, concurrent joins and role changes, the ways around the rules that a separate review found, private channels through moves and category deletion, bans, transfer and deletion.
 - The server flow with two people in two running apps, from invitation to ban.
-- Messages, over two API instances: who receives what, access taken away and given while connected, session end and token expiry of connections, repeated sending, paging, editing, deletion, reactions, pins, mentions, unread counts, search, flooding.
-- Files: type, size and quota limits, disguised content, an upload URL used twice, access through the message, cleanup. Link previews: private and special addresses, redirects, endless pages.
+- Messages, over two API instances: who receives what, access taken away and given while connected, session end and token expiry of connections, a lost Redis, too many connections, repeated sending, paging, editing, deletion, reactions, pins, mentions, unread counts, search, flooding.
+- Files: type, size and quota limits, disguised content, an upload URL used twice, access through the message, cleanup. Link previews: private and special addresses, redirects, endless pages, pages made to be slow, silent name servers.
 - A conversation between two running apps: typing, answers, files, unread marks, history, search, a lost connection, a channel that is hidden while open.
 - Not yet run on Windows or macOS.
 

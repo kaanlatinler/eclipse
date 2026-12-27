@@ -54,29 +54,34 @@ export class MembersService {
     targetId: string,
     nickname: string | null,
   ): Promise<void> {
-    return this.permissions.change(userId, serverId, async (tx, access) => {
-      const target = await this.permissions.forServer(targetId, serverId, tx);
-      const own = target.userId === access.userId;
-      if (!own) {
-        requirePermission(access, 'MANAGE_MEMBERS');
-        requireOutranks(access, target.rank);
-      }
-      await tx.serverMember.update({
-        where: { serverId_userId: { serverId, userId: targetId } },
-        data: { nickname },
-      });
-      if (own) return;
-      await this.log.record(
-        {
-          serverId,
-          actorId: userId,
-          action: 'MEMBER_RENAMED',
-          targetUserId: targetId,
-          details: { nickname },
-        },
-        tx,
-      );
-    });
+    return this.permissions.change(
+      userId,
+      serverId,
+      async (tx, access) => {
+        const target = await this.permissions.forServer(targetId, serverId, tx);
+        const own = target.userId === access.userId;
+        if (!own) {
+          requirePermission(access, 'MANAGE_MEMBERS');
+          requireOutranks(access, target.rank);
+        }
+        await tx.serverMember.update({
+          where: { serverId_userId: { serverId, userId: targetId } },
+          data: { nickname },
+        });
+        if (own) return;
+        await this.log.record(
+          {
+            serverId,
+            actorId: userId,
+            action: 'MEMBER_RENAMED',
+            targetUserId: targetId,
+            details: { nickname },
+          },
+          tx,
+        );
+      },
+      { access: false },
+    );
   }
 
   leave(userId: string, serverId: string): Promise<void> {

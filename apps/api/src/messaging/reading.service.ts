@@ -1,12 +1,15 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import {
   canWrite,
   type ChannelUnread,
+  ErrorCode,
   type searchQuerySchema,
   type searchResultSchema,
 } from '@eclipse/shared';
 import type { z } from 'zod';
 import { PrismaService } from '../database/prisma.service.js';
+import { Prisma } from '../generated/prisma/client.js';
+import { ApiError } from '../http/api-error.js';
 import { forbidden, PermissionService } from '../permissions/permission.service.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
@@ -14,6 +17,8 @@ import { MessageReader } from './message-reader.js';
 
 const TYPING = { name: 'typing', burst: 5, everyMs: 2_000 };
 const SEARCH = { name: 'search', burst: 10, everyMs: 1_000 };
+/** A search that takes longer ends, and with it its load on the database. */
+const SEARCH_MS = 3_000;
 const SEARCH_PAGE = 25;
 const MAX_COUNTED_MENTIONS = 100;
 
@@ -121,12 +126,28 @@ export class ReadingService {
     );
     if (channelId && !visible.includes(channelId)) throw new NotFoundException();
     const channelIds = channelId ? [channelId] : visible;
-    const found = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT "id" FROM "messages"
-      WHERE to_tsvector('simple', "content") @@ websearch_to_tsquery('simple', ${q})
-        AND "channelId" = ANY(${channelIds}::uuid[]) AND "deletedAt" IS NULL
-        AND (${before ?? null}::uuid IS NULL OR "id" < ${before ?? null}::uuid)
-      ORDER BY "id" DESC LIMIT ${SEARCH_PAGE + 1}`;
+    const found = await this.prisma
+      .$transaction(async (tx) => {
+        const [query] = await tx.$queryRaw<{ searched: string }[]>`
+        SELECT querytree(websearch_to_tsquery('simple', ${q})) AS "searched"`;
+        // Nothing but excluded words would match, and read, almost every message.
+        if (!query?.searched || query.searched === 'T') return [];
+        await tx.$executeRaw`SELECT set_config('statement_timeout', ${String(SEARCH_MS)}, true)`;
+        return tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "messages"
+        WHERE to_tsvector('simple', "content") @@ websearch_to_tsquery('simple', ${q})
+          AND "channelId" = ANY(${channelIds}::uuid[]) AND "deletedAt" IS NULL
+          AND (${before ?? null}::uuid IS NULL OR "id" < ${before ?? null}::uuid)
+        ORDER BY "id" DESC LIMIT ${SEARCH_PAGE + 1}`;
+      })
+      .catch((error: unknown) => {
+        if (!isTimeout(error)) throw error;
+        throw new ApiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          ErrorCode.LIMIT_REACHED,
+          'That search took too long. Try rarer words.',
+        );
+      });
     const ids = found.slice(0, SEARCH_PAGE).map(({ id }) => id);
     const items = await this.reader.read(
       { id: { in: ids }, channelId: { in: channelIds } },
@@ -140,4 +161,13 @@ export class ReadingService {
 function firstIdAt(time: Date): string {
   const hex = time.getTime().toString(16).padStart(12, '0');
   return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-000000000000`;
+}
+
+/** Postgres ended the query because of `statement_timeout`. */
+function isTimeout(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2010' &&
+    JSON.stringify(error.meta).includes('57014')
+  );
 }

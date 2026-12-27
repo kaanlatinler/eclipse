@@ -112,7 +112,7 @@ function SaveButton({ file }: { file: Attachment }) {
 }
 
 export function LinkPreviews({ previews }: { previews: LinkPreview[] }) {
-  return previews.map(({ url, title, description, siteName }) => (
+  return previews.map(({ url, title, description }) => (
     <a
       key={url}
       href={url}
@@ -120,7 +120,8 @@ export function LinkPreviews({ previews }: { previews: LinkPreview[] }) {
       rel="noreferrer"
       className="bg-penumbra hover:bg-raised mt-1.5 block max-w-120 rounded-lg px-4 py-3"
     >
-      <span className="text-muted block truncate text-xs">{siteName ?? new URL(url).host}</span>
+      {/* Not the name the page gives itself, which could be anybody's. */}
+      <span className="text-muted block truncate text-xs">{new URL(url).host}</span>
       {title && <span className="line-clamp-2 font-semibold">{title}</span>}
       {description && <span className="text-muted mt-0.5 line-clamp-3">{description}</span>}
     </a>

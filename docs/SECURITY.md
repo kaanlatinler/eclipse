@@ -67,13 +67,13 @@ Platform administrators are a separate flag, set only from the server's command 
 - Allowed types are a list of extension, MIME type and magic bytes that must agree. SVG, HTML and executables are refused.
 - The upload is copied to a key that no URL was ever signed for, and the copy is what gets checked and served. Using the upload URL again changes nothing.
 - A file can be downloaded by whoever can see its message, with a URL that lasts ten minutes. Losing access therefore takes up to ten minutes for a URL somebody already has. Deleting the message deletes the file at once.
-- Size per file and storage per person are limited.
+- Size per file and storage per person are limited. A deleted file counts until its upload URL has ended, because the space could be filled again until then.
 - Object keys are random. The original name is only metadata, returned through `Content-Disposition: attachment`.
 - The bucket is private. Signed URLs fix the content type, and always say download.
 
 ## Link previews (SSRF)
 
-Only `http` and `https` on ports 80 and 443. Every address of the host must be public, and the check is part of the lookup that makes the connection, so a name cannot change in between. The check repeats for each redirect, at most three. Limits: 5 seconds, 512 KB, HTML only. The client receives plain text fields.
+Only `http` and `https` on ports 80 and 443. Every address of the host must be public, and the check is part of the lookup that makes the connection, so a name cannot change in between. The check repeats for each redirect, at most three. Names are resolved without the thread pool that the rest of the process needs. Reading stops where the head of the page ends, so a page cannot keep the parser busy. Limits: 5 seconds, 512 KB, HTML only, one message per person at a time. The address of a page is deleted with the last message that has it, and never stored if the page had nothing to show. The client receives plain text fields.
 
 ## Electron
 
@@ -81,7 +81,7 @@ Only `http` and `https` on ports 80 and 443. Every address of the host must be p
 - The Content Security Policy allows scripts only from the app, and connections only to the configured API, LiveKit and storage hosts.
 - Navigation and new windows are denied. External `https`, `http` and `mailto` links open in the system browser after a check.
 - Permission requests are denied except camera, microphone, notifications, fullscreen and clipboard writes from the app's own origin.
-- Files are saved through one IPC call that accepts only URLs of the configured storage.
+- Files are saved through one IPC call that accepts only URLs of the configured bucket.
 - Screen sharing: the main process lists sources and remembers what it offered. It accepts only an ID from that list, once.
 - Message content is rendered as React nodes from a parser. `dangerouslySetInnerHTML` is banned by lint.
 - Deep links are parsed against a fixed set of routes, and never act without a click.

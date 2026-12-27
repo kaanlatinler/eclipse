@@ -282,3 +282,29 @@ test('a channel somebody may no longer see is gone at once', async () => {
   await ben.page.getByLabel('Messages in Umbra').fill('plan');
   await expect(ben.page.getByText('No message has these words.')).toBeVisible();
 });
+
+test('never sends what one person wrote as the next one who signs in', async () => {
+  const waiting: (() => void)[] = [];
+  let attempts = 0;
+  await ada.page.route('**/channels/*/messages', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    attempts++;
+    await new Promise<void>((done) => waiting.push(done));
+    return route.abort();
+  });
+  await ada.list('Channels').getByRole('button', { name: 'general' }).click();
+  for (const text of ['one of Ada', 'two of Ada']) {
+    await composer(ada).fill(text);
+    await composer(ada).press('Enter');
+  }
+  await expect.poll(() => attempts).toBe(1);
+  await ada.button('Your account').click();
+  await ada.button('Sign out').click();
+  await expect(ada.heading('Sign in to Eclipse')).toBeVisible();
+  await ben.signIn(ada.page);
+  await expect(composer(ada)).toBeVisible();
+  for (const go of waiting) go();
+  await ada.page.waitForTimeout(500);
+  expect(attempts).toBe(1);
+  await expect(ada.page.getByText('of Ada', { exact: false })).toHaveCount(0);
+});

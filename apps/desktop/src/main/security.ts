@@ -1,5 +1,5 @@
 import { type Session, shell, type WebContents } from 'electron';
-import { API_URL, APP_ORIGIN, STORAGE_ORIGIN } from './config.js';
+import { API_URL, APP_ORIGIN, STORAGE_URL } from './config.js';
 
 export function contentSecurityPolicy(): string {
   const api = new URL(API_URL);
@@ -11,8 +11,8 @@ export function contentSecurityPolicy(): string {
     "style-src-elem 'self'",
     "style-src-attr 'unsafe-inline'",
     "font-src 'self'",
-    `img-src 'self' ${STORAGE_ORIGIN}`,
-    `connect-src 'self' ${api.origin} ${socket} ${STORAGE_ORIGIN}`,
+    `img-src 'self' ${STORAGE_URL}`,
+    `connect-src 'self' ${api.origin} ${socket} ${STORAGE_URL}`,
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",

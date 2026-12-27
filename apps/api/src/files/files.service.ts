@@ -18,10 +18,11 @@ import { ApiError } from '../http/api-error.js';
 import { PermissionService } from '../permissions/permission.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { contentMatches, SNIFF_BYTES } from './sniff.js';
-import { DOWNLOAD_URL_SECONDS, StorageService } from './storage.service.js';
+import { DOWNLOAD_URL_SECONDS, StorageService, UPLOAD_URL_SECONDS } from './storage.service.js';
 
 const MB = 1024 * 1024;
 const DECLARE = { name: 'file-declare', burst: 30, everyMs: 3_000 };
+const COMPLETE = { name: 'file-complete', burst: 30, everyMs: 2_000 };
 const DOWNLOAD = { name: 'file-download', burst: 300, everyMs: 100 };
 
 type Db = Prisma.TransactionClient;
@@ -41,6 +42,11 @@ export class FilesService {
     private readonly throttle: ThrottleService,
   ) {}
 
+  /** Files declared before this can no longer be written to with their upload URL. */
+  static uploadsEndedBefore(): Date {
+    return new Date(Date.now() - (UPLOAD_URL_SECONDS + 60) * 1000);
+  }
+
   async declare(
     userId: string,
     { name, size, width, height }: z.output<typeof createFileSchema>,
@@ -58,6 +64,7 @@ export class FilesService {
     const file = await this.prisma.$transaction(async (tx) => {
       // One after another, so that parallel uploads cannot exceed the quota together.
       await lockUser(userId, tx);
+      // Discarded files count until nobody can upload them any more.
       const { _sum } = await tx.storedFile.aggregate({
         where: { ownerId: userId },
         _sum: { sizeBytes: true },
@@ -91,26 +98,30 @@ export class FilesService {
 
   /** Checks what arrived. Repeating it after success changes nothing. */
   async complete(userId: string, id: string): Promise<Attachment> {
-    const file = await this.prisma.storedFile.findFirst({ where: { id, ownerId: userId } });
-    if (!file) throw new NotFoundException();
+    const file = await this.owned(userId, id);
     if (file.status === 'READY') return presentFile(file);
+    await this.throttle.pace(COMPLETE, userId);
 
-    const storageKey = `files/${randomUUID()}`;
-    if (!(await this.storage.copy(file.storageKey, storageKey))) {
-      throw rejected('The file has not been uploaded');
+    const storageKey = `files/${uploadIdOf(file)}/${randomUUID()}`;
+    let kept = false;
+    try {
+      if (!(await this.storage.copy(file.storageKey, storageKey))) {
+        throw rejected('The file has not been uploaded');
+      }
+      const { head, size } = await this.storage.peek(storageKey, SNIFF_BYTES);
+      if (size !== file.sizeBytes || !contentMatches(file.mimeType, head)) {
+        await this.discard([id]);
+        throw rejected('The content of this file does not match its name');
+      }
+      const { count } = await this.prisma.storedFile.updateMany({
+        where: { id, status: 'PENDING' },
+        data: { status: 'READY', storageKey, readyAt: new Date() },
+      });
+      // Not if another request was faster, or the file was removed meanwhile.
+      kept = count > 0;
+    } finally {
+      await this.storage.delete([kept ? file.storageKey : storageKey]);
     }
-    const { head, size } = await this.storage.peek(storageKey, SNIFF_BYTES);
-    if (size !== file.sizeBytes || !contentMatches(file.mimeType, head)) {
-      await this.storage.delete([storageKey]);
-      await this.prisma.storedFile.deleteMany({ where: { id, status: 'PENDING' } });
-      throw rejected('The content of this file does not match its name');
-    }
-    const { count } = await this.prisma.storedFile.updateMany({
-      where: { id, status: 'PENDING' },
-      data: { status: 'READY', storageKey, readyAt: new Date() },
-    });
-    // Zero if another request was faster, or the file was removed meanwhile.
-    await this.storage.delete([count === 0 ? storageKey : file.storageKey]);
     return presentFile(await this.owned(userId, id));
   }
 
@@ -152,23 +163,38 @@ export class FilesService {
   }
 
   /**
-   * Deletes the files that belong to no message, and says how many. The content goes first: if
-   * that fails, the row is still there for the next cleanup.
+   * Deletes the files that belong to no message, and says how many. They are marked first, so
+   * nothing can use them any more, and if storage fails the next cleanup tries again. The row
+   * stays until the upload URL has ended: until then somebody could fill the space again.
    */
-  discard(ids: string[]): Promise<number> {
-    return this.prisma.$transaction(async (tx) => {
+  async discard(ids: string[]): Promise<number> {
+    const files = await this.prisma.$transaction(async (tx) => {
       await lockFiles(ids, tx);
-      const files = await tx.storedFile.findMany({
+      const unused = await tx.storedFile.findMany({
         where: { id: { in: ids }, purpose: 'ATTACHMENT', attachment: null },
       });
-      await this.storage.delete(files.map(({ storageKey }) => storageKey));
-      await tx.storedFile.deleteMany({ where: { id: { in: files.map(({ id }) => id) } } });
-      return files.length;
+      await tx.storedFile.updateMany({
+        where: { id: { in: unused.map(({ id }) => id) } },
+        data: { status: 'DISCARDED' },
+      });
+      return unused;
     });
+    await this.storage.delete(
+      files.flatMap((file) => [...new Set([file.storageKey, `uploads/${uploadIdOf(file)}`])]),
+    );
+    await this.prisma.storedFile.deleteMany({
+      where: {
+        id: { in: files.map(({ id }) => id) },
+        createdAt: { lt: FilesService.uploadsEndedBefore() },
+      },
+    });
+    return files.length;
   }
 
   private async owned(ownerId: string, id: string): Promise<StoredFile> {
-    const file = await this.prisma.storedFile.findFirst({ where: { id, ownerId } });
+    const file = await this.prisma.storedFile.findFirst({
+      where: { id, ownerId, status: { not: 'DISCARDED' } },
+    });
     if (!file) throw new NotFoundException();
     return file;
   }
@@ -177,6 +203,11 @@ export class FilesService {
 export function presentFile(file: StoredFile): Attachment {
   const { id, originalName, mimeType, sizeBytes, width, height } = file;
   return { id, name: originalName, type: mimeType, size: sizeBytes, width, height };
+}
+
+/** Keys are `uploads/<id>`, and `files/<id>/<random>` once checked. */
+function uploadIdOf({ storageKey }: StoredFile): string {
+  return storageKey.split('/')[1] ?? '';
 }
 
 /** In a fixed order, so that two requests for the same files cannot block each other. */

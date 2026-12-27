@@ -55,9 +55,12 @@ export function startLive(selfId: string): () => void {
       });
     },
   });
+  /** Refusals in a row. */
+  let refused = 0;
   const connectLater = (): void => {
     clearTimeout(retry);
-    retry = setTimeout(() => socket.connect(), 1_000 + Math.random() * 2_000);
+    const wait = Math.min(1_000 * 2 ** refused, 60_000);
+    retry = setTimeout(() => socket.connect(), wait * (1 + 2 * Math.random()));
   };
 
   socket.on('connect_error', ({ message }) => {
@@ -66,6 +69,7 @@ export function startLive(selfId: string): () => void {
     if (socket.active) return;
     renew = message === SOCKET_UNAUTHENTICATED;
     connectLater();
+    refused++;
   });
   socket.on('disconnect', (reason) => {
     useLive.setState({ connected: false, typing: {} });
@@ -118,6 +122,7 @@ export function startLive(selfId: string): () => void {
   };
 
   on('ready', () => {
+    refused = 0;
     useLive.setState({ connected: true });
     // Whatever happened without a connection is not repeated, so it is read again.
     for (const key of ['servers', 'server', 'messages', 'pins', 'unread']) invalidate(key);

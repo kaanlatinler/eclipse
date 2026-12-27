@@ -7,11 +7,12 @@ export const password = 'correct horse battery';
 /** Somebody with an account and a running app of their own. */
 export class Player {
   readonly username = `s_${randomBytes(6).toString('hex')}`;
+  readonly email = `${this.username}@test.example`;
   app!: ElectronApplication;
   page!: Page;
 
   async start(): Promise<void> {
-    const email = `${this.username}@test.example`;
+    const { email } = this;
     const post = async (path: string, body: object) => {
       const response = await fetch(`${API_URL}/v1${path}`, {
         method: 'POST',
@@ -24,10 +25,14 @@ export class Player {
     const code = await codeFrom(email, 'Verify');
     await post('/auth/email/verify', { email, password, code });
     ({ app: this.app, page: this.page } = await launch(await newProfile()));
-    await this.page.getByLabel('Email').fill(email);
-    await this.page.getByLabel('Password').fill(password);
-    await this.button('Sign in').click();
+    await this.signIn();
     await expect(this.heading('Find your people')).toBeVisible();
+  }
+
+  async signIn(page = this.page): Promise<void> {
+    await page.getByLabel('Email').fill(this.email);
+    await page.getByLabel('Password').fill(password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   }
 
   button = (name: string | RegExp) =>

@@ -9,7 +9,7 @@ import {
 } from '@eclipse/shared';
 import type { z } from 'zod';
 import { create } from 'zustand';
-import { api, ApiError } from '../lib/api.js';
+import { api, ApiError, currentVisit } from '../lib/api.js';
 import { changeTimeline } from './queries.js';
 import { insert } from './timeline.js';
 
@@ -39,6 +39,9 @@ export interface Outgoing {
 const EMPTY: Draft = { text: '', replyTo: null, files: [] };
 const NONE: Outgoing[] = [];
 
+/** Messages of one channel go out one after another, or they could arrive in another order. */
+const queues = new Map<string, Promise<void>>();
+
 /** What somebody is writing, by channel. Lives here so that it survives a look elsewhere. */
 export const useDrafts = create<{
   drafts: Record<string, Draft>;
@@ -64,13 +67,11 @@ function changeOutgoing(channelId: string, change: (list: Outgoing[]) => Outgoin
 }
 
 export function forgetDrafts(): void {
+  queues.clear();
   useDrafts.setState({ drafts: {}, outgoing: {} });
 }
 
 // Sending
-
-/** Messages of one channel go out one after another, or they could arrive in another order. */
-const queues = new Map<string, Promise<void>>();
 
 export function sendDraft(channelId: string): void {
   const { text, replyTo, files } = useDrafts.getState().drafts[channelId] ?? EMPTY;
@@ -102,10 +103,13 @@ export function discard(channelId: string, clientNonce: string): void {
 }
 
 function enqueue(channelId: string, message: Outgoing): void {
+  const visit = currentVisit();
   const before = queues.get(channelId) ?? Promise.resolve();
   queues.set(
     channelId,
-    before.then(() => deliver(channelId, message)),
+    before.then(async () => {
+      if (currentVisit() === visit) await deliver(channelId, message);
+    }),
   );
 }
 
