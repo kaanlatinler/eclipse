@@ -100,8 +100,9 @@ const hears = (room: Room, person: Person) =>
 
 describe('voice channels', () => {
   const inside = async (person: Person, serverId: string): Promise<VoiceMember[]> => {
-    const { body } = await person.send('get', `/servers/${serverId}/voice`).expect(200);
-    return (body as { channels: { members: VoiceMember[] }[] }).channels.flatMap((c) => c.members);
+    const response = await person.send('get', `/servers/${serverId}/voice`).expect(200);
+    const { channels } = response.body as { channels: { members: VoiceMember[] }[] };
+    return channels.flatMap((c) => c.members);
   };
   async function voiceServer(body: object = {}) {
     const server = await createServer(app);
@@ -319,10 +320,9 @@ describe('calls', () => {
   const calls = async (person: Person): Promise<Call[]> =>
     ((await person.send('get', '/calls').expect(200)).body as { calls: Call[] }).calls;
   const missed = async (person: Person): Promise<number> => {
-    const { body } = await person.send('get', '/notifications').expect(200);
-    return (body as { items: { type: string }[] }).items.filter(
-      ({ type }) => type === 'MISSED_CALL',
-    ).length;
+    const response = await person.send('get', '/notifications').expect(200);
+    const { items } = response.body as { items: { type: string }[] };
+    return items.filter(({ type }) => type === 'MISSED_CALL').length;
   };
   /** People who may write to each other, in one conversation. */
   async function talk(count: number) {
@@ -340,12 +340,15 @@ describe('calls', () => {
       path: `/conversations/${id}/call`,
     };
   }
-  /** As if it had been ringing for that long. */
-  const age = (callId: string, seconds: number) =>
-    app.get(PrismaService).call.update({
+  /** As if it had been ringing for that long, with `who` in it. */
+  const age = async (who: Person, callId: string, seconds: number) => {
+    await app.get(PrismaService).call.update({
       where: { id: callId },
       data: { createdAt: new Date(Date.now() - seconds * 1000) },
     });
+    // The next look is planned for the end of the ringing. This brings one now.
+    await who.send('put', '/voice/state', { muted: true, deafened: false }).expect(204);
+  };
   const only = async (person: Person): Promise<Call> => {
     const [call] = await calls(person);
     if (!call) throw new Error('there is no call');
@@ -360,6 +363,9 @@ describe('calls', () => {
     expect(await news.next('call:changed')).toEqual({ conversationId: id });
     expect((await only(ben)).ringsUntil).not.toBeNull();
     expect((await only(ada)).ringsUntil).toBeNull();
+    // Nobody has written anything yet. Ben has to find the conversation all the same.
+    const list = await ben.send('get', '/conversations').expect(200);
+    expect(list.body).toMatchObject({ conversations: [{ id }] });
     const two = await enter(ben, path);
     expect((await only(ben)).ringsUntil).toBeNull();
     await speak(two);
@@ -396,7 +402,7 @@ describe('calls', () => {
     const { people, path } = await talk(2);
     const [ada, ben] = people;
     const room = await enter(ada, path);
-    await age((await only(ada)).id, 60);
+    await age(ada, (await only(ada)).id, 60);
     await eventually(() => !room.isConnected, 'it rings forever');
     expect([await missed(ada), await missed(ben)]).toEqual([0, 1]);
   });
@@ -445,7 +451,7 @@ describe('calls', () => {
     await enter(ada, path);
     expect((await only(ben)).ringsUntil).toBeNull();
     expect((await only(cem)).ringsUntil).not.toBeNull();
-    await age((await only(ada)).id, 60);
+    await age(ada, (await only(ada)).id, 60);
     await eventually(async () => (await missed(cem)) === 1, 'Cem does not know');
     expect(await missed(ben)).toBe(0);
   });

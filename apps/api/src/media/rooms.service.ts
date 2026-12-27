@@ -103,14 +103,18 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
   /** Joins the call that is going on in a conversation, or starts one. */
   async joinCall(auth: Auth, conversationId: string, state: VoiceState): Promise<VoiceTicket> {
     await this.throttle.pace(JOIN, auth.userId);
-    const { id } = await this.calls.open(auth.userId, conversationId);
-    const allowed = await this.calls.allowed(id);
+    const call = await this.calls.open(auth.userId, conversationId);
+    const { id } = call;
     const room: RoomName = `call:${id}`;
+    // Whatever goes wrong from here on, the call does not stay open with nobody in it.
+    await this.store.lookAt(room, ARRIVAL_MS);
+    const allowed = await this.calls.allowed(id);
     if (!allowed?.memberIds.includes(auth.userId)) {
       await this.lookAt(room);
       throw forbidden('You can’t call this person');
     }
     const ticket = await this.letIn(auth, room, EVERYTHING, MAX_VOICE_MEMBERS, state);
+    await this.calls.announce(call, conversationId);
     this.realtime.toUsers(allowed.memberIds, 'call:changed', { conversationId });
     return ticket;
   }
@@ -318,6 +322,9 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
       awaited.filter((userId) => !late.includes(userId)),
     );
 
+    // Nobody else may tell that they arrived, and this look has replaced the one planned for it.
+    if (late.length > 0) await this.store.lookAt(room, ARRIVAL_MS);
+
     let changed = await this.store.setOccupants(room, occupants, rules?.serverId ?? null);
     let over = rules === null;
     if (room.startsWith('call:')) {
@@ -370,6 +377,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
       tell: async (occupants) => {
         const present = await this.present(occupants, channel.serverId);
         this.realtime.toChannel(id, 'voice:changed', {
+          serverId: channel.serverId,
           channelId: id,
           members: present(occupants),
         });

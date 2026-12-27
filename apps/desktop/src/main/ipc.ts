@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { type EclipseBridge, IpcChannel } from '../shared/ipc.js';
 import type { Auth } from './auth.js';
 import { API_URL, STORAGE_URL } from './config.js';
+import { chooseScreen, listScreens } from './media.js';
 import { closeNotifications, showNotification } from './notifications.js';
 import { isTrustedSender } from './security.js';
 
@@ -59,6 +60,8 @@ export function registerIpc({ auth, staysSignedIn, devUrl }: IpcOptions): void {
     showNotification(notification, sender);
     return Promise.resolve();
   });
+  handle('listScreens', z.tuple([]), () => listScreens());
+  handle('chooseScreen', z.tuple([z.string().max(200)]), (id) => Promise.resolve(chooseScreen(id)));
   // Asks where to save, like every download.
   handle('saveFile', z.tuple([storageUrl]), (url, sender) => {
     sender.downloadURL(url);

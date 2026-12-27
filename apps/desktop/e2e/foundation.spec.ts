@@ -40,6 +40,8 @@ test('gives the page no Node.js and only the bridge', async () => {
       'getIdleSeconds',
       'showNotification',
       'onNotificationClick',
+      'listScreens',
+      'chooseScreen',
       'saveFile',
     ],
     origin: 'app://eclipse',
@@ -68,16 +70,58 @@ test('refuses navigation, new windows and permissions', async () => {
     location.href = 'https://example.com/';
   });
   const opened = await page.evaluate(() => window.open('file:///etc/passwd') !== null);
-  const camera = await page.evaluate(() =>
-    navigator.mediaDevices.getUserMedia({ video: true }).then(
-      () => 'granted',
-      (error: unknown) => (error as Error).name,
-    ),
+  const permissions = await page.evaluate(() =>
+    Promise.all([
+      Notification.requestPermission(),
+      new Promise((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          () => {
+            resolve('granted');
+          },
+          () => {
+            resolve('denied');
+          },
+        );
+      }),
+    ]),
   );
   expect(page.url()).toBe('app://eclipse/');
   expect(opened).toBe(false);
-  expect(camera).not.toBe('granted');
+  expect(permissions).toEqual(['denied', 'denied']);
   expect(app.windows()).toHaveLength(1);
+});
+
+test('records a screen only right after the person chose it', async () => {
+  const record = () =>
+    page.evaluate(() =>
+      navigator.mediaDevices.getDisplayMedia({ video: true }).then(
+        (stream) => {
+          for (const track of stream.getTracks()) track.stop();
+          return 'recorded';
+        },
+        () => 'refused',
+      ),
+    );
+  const choose = (id: string) => page.evaluate((chosen) => window.eclipse.chooseScreen(chosen), id);
+  // Only a click lets a page ask at all.
+  const click = () => page.mouse.click(5, 5);
+
+  await click();
+  expect(await record()).toBe('refused');
+  expect(await choose('screen:0:0')).toBe(false);
+
+  const [screen] = await page.evaluate(() => window.eclipse.listScreens());
+  expect(screen).toMatchObject({ kind: 'SCREEN' });
+  const id = screen?.id ?? '';
+  expect(await choose('window:1:0')).toBe(false);
+  // A wrong choice uses the list up.
+  expect(await choose(id)).toBe(false);
+  await page.evaluate(() => window.eclipse.listScreens());
+  expect(await choose(id)).toBe(true);
+  await click();
+  expect(await record()).toBe('recorded');
+  await click();
+  expect(await record()).toBe('refused');
 });
 
 test('does not serve files outside the interface', async () => {

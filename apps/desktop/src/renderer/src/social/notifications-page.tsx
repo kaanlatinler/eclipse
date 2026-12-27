@@ -27,13 +27,23 @@ export function describe({ type, server, channel }: Notification): string {
       return 'is now your friend';
     case 'SERVER_INVITATION':
       return `invited you to ${server?.name ?? 'a server'}`;
+    case 'MISSED_CALL':
+      return 'called you';
   }
 }
 
 /** Goes where a notification points. */
-export async function follow({ type, server, channel, message }: Notification): Promise<void> {
+export async function follow({
+  type,
+  server,
+  channel,
+  message,
+  conversationId,
+}: Notification): Promise<void> {
   if (type === 'FRIEND_REQUEST' || type === 'FRIEND_ACCEPTED') {
     go({ to: 'friends' });
+  } else if (conversationId) {
+    go({ to: 'conversation', id: conversationId });
   } else if (server && channel && message) {
     await showAround(channel.id, message.id);
     go({ to: 'server', id: server.id, channelId: channel.id, messageId: message.id });
@@ -71,7 +81,7 @@ export function NotificationsPage() {
       )}
       {data && items.length === 0 && (
         <p className="text-muted">
-          Nothing yet. Mentions, answers, friend requests and invitations appear here.
+          Nothing yet. Mentions, answers, friend requests, invitations and missed calls appear here.
         </p>
       )}
       <ul aria-label="Notifications" className="space-y-1.5">
@@ -110,6 +120,7 @@ function Entry({ notification }: { notification: Notification }) {
   const [label, work] = {
     MENTION: ['Show', () => follow(notification)] as const,
     REPLY: ['Show', () => follow(notification)] as const,
+    MISSED_CALL: ['Show', () => follow(notification)] as const,
     FRIEND_REQUEST: ['Accept', accept] as const,
     FRIEND_ACCEPTED: [null, null] as const,
     SERVER_INVITATION: invitationCode ? (['Join', join] as const) : ([null, null] as const),

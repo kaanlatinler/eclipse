@@ -9,6 +9,7 @@ import { Loadable } from '../components/loadable.js';
 import { cn } from '../lib/cn.js';
 import { type Destination, go } from '../lib/navigation.js';
 import { unreadQuery } from '../messages/queries.js';
+import { callsQuery } from '../voice/queries.js';
 import { ConversationView } from './conversation-view.js';
 import { FriendsPage } from './friends-page.js';
 import { NewConversation } from './new-conversation.js';
@@ -135,8 +136,10 @@ function Entry({
       if (open) go({ to: 'friends' });
     },
   });
+  const calling = useQuery(callsQuery).data?.some(({ conversationId }) => conversationId === id);
   let note: ReactNode = `${conversation.members.length} people`;
   if (direct) note = other.customStatus ?? PRESENCE_LABELS[other.presence];
+  if (calling) note = <span className="text-corona">A call is going on</span>;
   return (
     <li className="group relative">
       <button

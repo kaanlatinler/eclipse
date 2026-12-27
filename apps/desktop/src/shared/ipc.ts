@@ -18,6 +18,15 @@ export interface DesktopNotification {
   silent: boolean;
 }
 
+/** Something that can be shared in a call. */
+export interface ScreenSource {
+  id: string;
+  name: string;
+  kind: 'SCREEN' | 'WINDOW';
+  /** A small picture, as a data URL. */
+  thumbnail: string | null;
+}
+
 export interface EclipseBridge {
   getAppInfo(): Promise<AppInfo>;
   /** The refresh token stays in the main process. */
@@ -31,6 +40,10 @@ export interface EclipseBridge {
   showNotification(notification: DesktopNotification): Promise<void>;
   /** Calls back with the ID of a notification that was clicked. The window is in front by then. */
   onNotificationClick(callback: (id: string) => void): void;
+  /** What can be shared now. Each call replaces what was on offer before. */
+  listScreens(): Promise<ScreenSource[]>;
+  /** Allows one capture of something on offer. False if it no longer is. */
+  chooseScreen(id: string): Promise<boolean>;
   /** Saves an attached file. Takes only signed URLs of our own storage. */
   saveFile(url: string): Promise<void>;
 }
@@ -41,6 +54,8 @@ export const IpcChannel = {
   signOut: 'auth:sign-out',
   getAccessToken: 'auth:get-access-token',
   saveFile: 'files:save',
+  listScreens: 'media:list-screens',
+  chooseScreen: 'media:choose-screen',
   getIdleSeconds: 'app:get-idle-seconds',
   showNotification: 'notifications:show',
 } as const;

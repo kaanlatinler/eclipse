@@ -8,7 +8,7 @@ import {
   type Server,
 } from '@eclipse/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Bell } from 'lucide-react';
+import { Bell, Volume2 } from 'lucide-react';
 import { Dialog } from '../components/dialog.js';
 import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
@@ -16,12 +16,16 @@ import { ApiError } from '../lib/api.js';
 import { cn } from '../lib/cn.js';
 import { type Place, PlaceView } from '../messages/place-view.js';
 import { NotifyAbout } from '../social/notify-about.js';
+import { voiceQuery } from '../voice/queries.js';
+import { Stage } from '../voice/stage.js';
+import { join } from '../voice/voice.js';
 import { BansPage } from './bans-page.js';
 import { CHANNEL_TYPES, ChannelList, inOrder, isWritten } from './channel-list.js';
 import { ChannelsPage } from './channels-page.js';
 import { InvitationsPage } from './invitations-page.js';
 import { MembersPage } from './members-page.js';
 import { serverPath, serverQuery } from './queries.js';
+import { Occupants } from './occupants.js';
 import { RolesPage } from './roles-page.js';
 import { SettingsPage } from './settings-page.js';
 
@@ -75,14 +79,17 @@ function Loaded({
   const pages = PAGES.filter(
     (page) => !('needs' in page) || page.needs.some((name) => server.permissions.includes(name)),
   );
+  const { data: voice } = useQuery(voiceQuery(server.id));
+  const membersIn = (id: string) => voice?.find(({ channelId }) => channelId === id)?.members ?? [];
   // A right may be gone since the page was chosen.
-  const written = inOrder(server.channels).filter(isWritten);
+  const ordered = inOrder(server.channels).filter(({ type }) => type !== 'CATEGORY');
+  const written = ordered.filter(isWritten);
   const channelId = chosen && 'channelId' in chosen ? chosen.channelId : null;
   const wantsPage = chosen !== null && 'page' in chosen;
   // A channel may be gone as well. Then the first one takes its place.
   const channel = wantsPage
     ? undefined
-    : (written.find(({ id }) => id === channelId) ?? written[0]);
+    : (ordered.find(({ id }) => id === channelId) ?? written[0]);
   const page = channel
     ? null
     : (pages.find(({ id }) => wantsPage && id === chosen.page) ?? PAGES[0]);
@@ -98,8 +105,17 @@ function Loaded({
           <ChannelList
             channels={server.channels}
             openId={channel?.id ?? null}
-            onOpen={openChannel}
-          />
+            onOpen={(opened) => {
+              openChannel(opened.id);
+              if (opened.type === 'VOICE' && opened.permissions.includes('CONNECT')) {
+                join({ id: opened.id, serverId: server.id, name: opened.name });
+              }
+            }}
+          >
+            {({ id }) => (
+              <Occupants channelId={id} members={membersIn(id)} server={server} selfId={self.id} />
+            )}
+          </ChannelList>
         </div>
         <nav aria-label="Server" className="border-line mx-2 mt-5 border-t pt-4">
           {pages.map(({ id, title }) => (
@@ -120,7 +136,27 @@ function Loaded({
           ))}
         </nav>
       </aside>
-      {channel && (
+      {channel?.type === 'VOICE' && (
+        <section aria-label={channel.name} className="flex min-h-0 min-w-0 flex-col">
+          <header className="border-line flex h-14 shrink-0 items-center gap-2.5 border-b px-5">
+            <Volume2 size={18} className="text-muted shrink-0" aria-label="Voice" />
+            <h2 className="shrink-0 text-base font-semibold">{channel.name}</h2>
+            <p className="text-muted min-w-0 truncate">{channel.description}</p>
+          </header>
+          <Stage
+            key={channel.id}
+            place={{ id: channel.id, serverId: server.id, name: channel.name }}
+            members={membersIn(channel.id)}
+            self={self}
+            closedBecause={
+              channel.permissions.includes('CONNECT')
+                ? null
+                : 'You can see this channel, but not join it.'
+            }
+          />
+        </section>
+      )}
+      {channel && isWritten(channel) && (
         <PlaceView
           key={channel.id}
           place={placeOf(server, channel)}

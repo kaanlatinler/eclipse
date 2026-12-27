@@ -6,8 +6,8 @@ import { defineConfig } from 'electron-vite';
 function address(variable: string, local: string): URL {
   const url = new URL(process.env[variable] ?? local);
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !loopback) {
-    throw new Error(`${variable} must use https unless it is a loopback address`);
+  if (!['https:', 'wss:'].includes(url.protocol) && !loopback) {
+    throw new Error(`${variable} must use https or wss unless it is a loopback address`);
   }
   return url;
 }
@@ -20,6 +20,9 @@ export default defineConfig({
       ),
       __ECLIPSE_STORAGE_URL__: JSON.stringify(
         address('ECLIPSE_STORAGE_URL', 'http://127.0.0.1:8333/eclipse').href.replace(/\/*$/, '/'),
+      ),
+      __ECLIPSE_MEDIA_URL__: JSON.stringify(
+        address('ECLIPSE_MEDIA_URL', 'ws://127.0.0.1:7880').href.replace(/\/+$/, ''),
       ),
     },
     build: { externalizeDeps: false },

@@ -15,6 +15,8 @@ const bridge: EclipseBridge = {
       callback(id);
     });
   },
+  listScreens: () => ipcRenderer.invoke(IpcChannel.listScreens),
+  chooseScreen: (id) => ipcRenderer.invoke(IpcChannel.chooseScreen, id),
   saveFile: (url) => ipcRenderer.invoke(IpcChannel.saveFile, url),
 };
 

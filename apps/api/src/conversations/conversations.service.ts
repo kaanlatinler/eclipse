@@ -314,7 +314,7 @@ export class ConversationsService {
     await this.announce([userId], id);
   }
 
-  /** Part of storing a message. */
+  /** Part of storing a message, and of starting a call. */
   async touch(id: string, authorId: string, tx: Db): Promise<void> {
     const now = new Date();
     await tx.directConversation.update({ where: { id }, data: { lastMessageAt: now } });
@@ -377,7 +377,7 @@ export class ConversationsService {
     if (direct) await this.announce(userIds, direct.id);
   }
 
-  private announce(userIds: string[], conversationId: string): Promise<void> {
+  announce(userIds: string[], conversationId: string): Promise<void> {
     return this.realtime.conversationChanged(new Set(userIds), conversationId);
   }
 

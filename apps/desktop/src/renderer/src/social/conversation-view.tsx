@@ -7,7 +7,14 @@ import {
   type SelfUser,
 } from '@eclipse/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { MessageCircle, SlidersHorizontal, UserRound, UsersRound } from 'lucide-react';
+import {
+  MessageCircle,
+  Phone,
+  SlidersHorizontal,
+  UserRound,
+  UsersRound,
+  Video,
+} from 'lucide-react';
 import { z } from 'zod';
 import { PRESENCE_LABELS } from '../components/avatar.js';
 import { Button } from '../components/button.js';
@@ -18,9 +25,13 @@ import { Form } from '../components/form.js';
 import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
 import { api } from '../lib/api.js';
+import { cn } from '../lib/cn.js';
 import { go } from '../lib/navigation.js';
 import { useForm } from '../lib/use-form.js';
 import { PlaceView } from '../messages/place-view.js';
+import { callsQuery } from '../voice/queries.js';
+import { Stage } from '../voice/stage.js';
+import { join, useVoice } from '../voice/voice.js';
 import { NotifyAbout } from './notify-about.js';
 import { PeoplePicker } from './people-picker.js';
 import { PersonRow } from './person-row.js';
@@ -66,6 +77,9 @@ function Loaded({ conversation, self }: { conversation: Conversation; self: Self
   const title = titleOf(conversation, self.id);
   const [other] = othersIn(conversation, self.id);
   const isGroup = type === 'GROUP';
+  const call = useQuery(callsQuery).data?.find(({ conversationId }) => conversationId === id);
+  const inside = useVoice(({ place }) => place?.id === id);
+  const place = { id, serverId: null, name: title };
   return (
     <PlaceView
       place={{
@@ -87,7 +101,35 @@ function Loaded({ conversation, self }: { conversation: Conversation; self: Self
       }}
       self={self}
       arriveAt={null}
+      {...((call ?? inside) && {
+        stage: (
+          <section
+            aria-label="Call"
+            className={cn('border-line flex shrink-0 flex-col border-b', inside && 'h-3/5')}
+          >
+            <Stage place={place} members={call?.members ?? []} self={self} />
+          </section>
+        ),
+      })}
     >
+      {!call && !inside && canWrite && members.length > 1 && (
+        <>
+          <IconButton
+            label="Start a call"
+            Icon={Phone}
+            onClick={() => {
+              join(place);
+            }}
+          />
+          <IconButton
+            label="Start a video call"
+            Icon={Video}
+            onClick={() => {
+              join(place, { camera: true });
+            }}
+          />
+        </>
+      )}
       {isGroup ? (
         <Dialog
           trigger={<IconButton label="Group settings" Icon={SlidersHorizontal} />}

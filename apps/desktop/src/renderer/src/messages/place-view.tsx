@@ -60,10 +60,12 @@ interface PlaceViewProps {
   onOpenPlace?: (placeId: string, messageId: string) => void;
   /** More buttons for the header. */
   children?: ReactNode;
+  /** Something that goes on here, above the messages. */
+  stage?: ReactNode;
 }
 
 /** One place where people write. Mounted anew for each. */
-export function PlaceView({ place, self, arriveAt, onOpenPlace, children }: PlaceViewProps) {
+export function PlaceView({ place, self, arriveAt, onOpenPlace, children, stage }: PlaceViewProps) {
   const { id: placeId, rights, Icon } = place;
   const timeline = useQuery(timelineQuery(placeId));
   const [panel, setPanel] = useState<'search' | 'pins' | null>(null);
@@ -140,6 +142,7 @@ export function PlaceView({ place, self, arriveAt, onOpenPlace, children }: Plac
             onClick={toggle('search')}
           />
         </header>
+        {stage}
         {timeline.data ? (
           <MessageList
             placeId={placeId}

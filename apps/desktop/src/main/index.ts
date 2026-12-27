@@ -5,6 +5,7 @@ import { registerAppScheme, serveApp } from './app-protocol.js';
 import { Auth } from './auth.js';
 import { API_URL, APP_ORIGIN } from './config.js';
 import { registerIpc } from './ipc.js';
+import { allowMedia } from './media.js';
 import { restrictNavigation, restrictPermissions } from './security.js';
 import { SessionStore } from './session-store.js';
 import { systemCipher } from './system-cipher.js';
@@ -47,6 +48,7 @@ function start(): void {
   // macOS needs its menu for the standard shortcuts. Elsewhere it only shows Electron's defaults.
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
   restrictPermissions(session.defaultSession);
+  allowMedia(session.defaultSession, devUrl);
   serveApp(session.defaultSession, join(import.meta.dirname, '../renderer'));
   const store = new SessionStore(join(app.getPath('userData'), 'session'), API_URL, systemCipher);
   const auth = new Auth({

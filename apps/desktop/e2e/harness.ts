@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer, request, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import type { Duplex } from 'node:stream';
@@ -110,8 +110,36 @@ export class Backend {
 
 export const newProfile = () => mkdtemp(join(tmpdir(), 'eclipse-e2e-'));
 
+/**
+ * A tone and a pause for the microphone, which repeats them. Every app gets its own pitch and
+ * rhythm: the same sound from two of them would be echo, which Chromium removes.
+ */
+function beeps(): Buffer {
+  const rate = 48_000;
+  const pitch = randomInt(200, 1_200);
+  const samples = Int16Array.from({ length: randomInt(rate, 1.6 * rate) }, (_, index) =>
+    index < rate / 2 ? 12_000 * Math.sin((2 * Math.PI * pitch * index) / rate) : 0,
+  );
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + samples.byteLength, 4);
+  header.write('WAVEfmt ', 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(1, 22); // One channel
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(samples.byteLength, 40);
+  return Buffer.concat([header, Buffer.from(samples.buffer)]);
+}
+
 /** Starts the built app with its own profile folder. */
 export async function launch(profile: string): Promise<{ app: ElectronApplication; page: Page }> {
+  const sound = join(profile, 'microphone.wav');
+  await writeFile(sound, beeps());
   // Never with --no-sandbox: the tests are about the sandbox too. They cannot run as root.
   const app = await electron.launch({
     args: [
@@ -119,6 +147,9 @@ export async function launch(profile: string): Promise<{ app: ElectronApplicatio
       join(import.meta.dirname, 'real-keyring.cjs'),
       desktopDir,
       `--user-data-dir=${profile}`,
+      // A camera with a moving picture and a microphone that beeps. Permissions stay as they are.
+      '--use-fake-device-for-media-stream',
+      `--use-file-for-fake-audio-capture=${sound}`,
     ],
   });
   return { app, page: await app.firstWindow() };

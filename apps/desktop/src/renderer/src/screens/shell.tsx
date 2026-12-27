@@ -21,6 +21,8 @@ import {
   settingsQuery,
   useMuted,
 } from '../social/queries.js';
+import { Ringing } from '../voice/ringing.js';
+import { VoiceBar } from '../voice/voice-bar.js';
 import { AccountScreen } from './account-screen.js';
 
 interface ShellProps {
@@ -60,7 +62,7 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
     go({ to: 'server', id });
   };
   return (
-    <div className="grid h-screen grid-cols-[4.5rem_minmax(0,1fr)]">
+    <div className="grid h-screen grid-cols-[4.5rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto]">
       <nav aria-label="Servers" className="flex min-h-0 flex-col items-center py-4">
         <div className="border-line relative mb-3 border-b pb-3">
           <button
@@ -163,6 +165,8 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
           </Loadable>
         )}
       </main>
+      <VoiceBar />
+      <Ringing selfId={self.id} />
       <ProfileDialog />
     </div>
   );

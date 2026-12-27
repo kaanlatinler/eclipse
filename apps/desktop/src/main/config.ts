@@ -1,5 +1,6 @@
 declare const __ECLIPSE_API_URL__: string;
 declare const __ECLIPSE_STORAGE_URL__: string;
+declare const __ECLIPSE_MEDIA_URL__: string;
 
 export const API_URL = __ECLIPSE_API_URL__;
 
@@ -8,6 +9,9 @@ export const API_URL = __ECLIPSE_API_URL__;
  * else, also not from other buckets of the same provider.
  */
 export const STORAGE_URL = __ECLIPSE_STORAGE_URL__;
+
+/** LiveKit. The app sends sound and pictures nowhere else. */
+export const MEDIA_URL = __ECLIPSE_MEDIA_URL__;
 
 /** The only origin the packaged interface runs on. */
 export const APP_ORIGIN = 'app://eclipse';

@@ -21,7 +21,7 @@ export class CallsService {
   ) {}
 
   /** The call that is going on in a conversation, or a new one. */
-  async open(userId: string, conversationId: string): Promise<{ id: string; isNew: boolean }> {
+  async open(userId: string, conversationId: string): Promise<OpenCall> {
     const { memberIds, canWrite } = await this.conversations.find(userId, conversationId);
     // Whoever blocked the caller does not hear it ring, and never learns that it did.
     const deaf = new Set(await this.policy.blockersOf(userId));
@@ -33,7 +33,7 @@ export class CallsService {
       });
       if (existing) {
         await this.join(existing.id, userId, tx);
-        return { id: existing.id, isNew: false };
+        return { id: existing.id, ringsFor: [] };
       }
       if (!canWrite) throw forbidden('You can’t call this person');
       const { id } = await tx.call.create({ data: { conversationId, startedById: userId } });
@@ -46,7 +46,9 @@ export class CallsService {
               : { callId: id, userId: member },
           ),
       });
-      return { id, isNew: true };
+      // Whoever it rings for has to find the conversation, too.
+      await this.conversations.touch(conversationId, userId, tx);
+      return { id, ringsFor: memberIds.filter((member) => !deaf.has(member)) };
     });
   }
 
@@ -57,6 +59,10 @@ export class CallsService {
       create: { callId, userId, ...now },
       update: now,
     });
+  }
+
+  async announce({ ringsFor }: OpenCall, conversationId: string): Promise<void> {
+    if (ringsFor.length > 0) await this.conversations.announce(ringsFor, conversationId);
   }
 
   /** Returns the conversation. The others go on without them. */
@@ -208,6 +214,12 @@ export class CallsService {
       };
     });
   }
+}
+
+interface OpenCall {
+  id: string;
+  /** Everybody in it, if it is new. They have to be told, but not before somebody is expected. */
+  ringsFor: string[];
 }
 
 export interface CallOutcome {
