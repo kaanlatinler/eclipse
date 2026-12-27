@@ -450,7 +450,12 @@ describe('messaging', () => {
     expect(mention.mentions.map(({ id }) => id)).toEqual([idOf(kaan)]);
     expect((await say(kaan, room, '@everyone')).mentionsEveryone).toBe(false);
     expect((await say(owner, room, '@everyone')).mentionsEveryone).toBe(true);
-    const entry = { serverId: server.id, channelId: room.id, unread: true };
+    const entry = {
+      serverId: server.id,
+      channelId: room.id,
+      unread: true,
+      readUpTo: expect.any(String) as string,
+    };
     expect(await unread(kaan)).toEqual([{ ...entry, mentions: 2 }]);
     expect(await unread(mira)).toEqual([{ ...entry, mentions: 1 }]);
     // History from before somebody joined is not new to them.

@@ -72,6 +72,7 @@ export const reactionSchema = z.object({
 
 export const messageSchema = z.object({
   id: idSchema,
+  serverId: idSchema,
   channelId: idSchema,
   clientNonce: idSchema,
   author: personSchema,
@@ -142,6 +143,8 @@ export const channelUnreadSchema = z.object({
   unread: z.boolean(),
   /** Unread messages that mention the caller. Stops counting at 100. */
   mentions: z.number(),
+  /** The messages up to this position are read. No message needs to have this ID. */
+  readUpTo: idSchema,
 });
 export type ChannelUnread = z.infer<typeof channelUnreadSchema>;
 export const unreadSchema = z.object({ channels: z.array(channelUnreadSchema) });

@@ -1,0 +1,174 @@
+import {
+  ackSchema,
+  type ClientEvent,
+  type ServerEvent,
+  type ServerEventData,
+  serverEvents,
+  SOCKET_UNAUTHENTICATED,
+} from '@eclipse/shared';
+import { io } from 'socket.io-client';
+import { create } from 'zustand';
+import { discard, forgetDrafts } from '../messages/drafts.js';
+import { addUnread, changeTimeline, forgetReading, unreadIn } from '../messages/queries.js';
+import { insert, react, remove, update } from '../messages/timeline.js';
+import { apiUrl, setSelf } from './api.js';
+import { queryClient } from './query-client.js';
+
+const TYPING_MS = 6_000;
+const TOKEN_CHECK_MS = 20_000;
+
+type Typists = Record<string, string>;
+
+export const useLive = create<{
+  /** Null until the first attempt has succeeded or failed. */
+  connected: boolean | null;
+  /** Names by person, by channel. */
+  typing: Record<string, Typists>;
+}>(() => ({ connected: null, typing: {} }));
+
+/** The one live connection of the signed-in person. Returns how to end it. */
+export function startLive(selfId: string): () => void {
+  let stopped = false;
+  let sentToken: string | null = null;
+  /** The server did not accept the last token, whatever its expiry says. */
+  let renew = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const typists = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const socket = io(apiUrl, {
+    transports: ['websocket'],
+    autoConnect: false,
+    reconnectionDelay: 500,
+    reconnectionDelayMax: 10_000,
+    randomizationFactor: 0.5,
+    auth: (send) => {
+      // Asked for every attempt, because the last token may have expired since.
+      void window.eclipse.getAccessToken({ renew }).then((token) => {
+        renew = false;
+        if (stopped) return;
+        if (token.ok && token.data === null) {
+          setSelf(null);
+          return;
+        }
+        if (token.ok) sentToken = token.data;
+        send({ token: sentToken });
+      });
+    },
+  });
+  const connectLater = (): void => {
+    clearTimeout(retry);
+    retry = setTimeout(() => socket.connect(), 1_000 + Math.random() * 2_000);
+  };
+
+  socket.on('connect_error', ({ message }) => {
+    useLive.setState({ connected: false });
+    // Otherwise Socket.IO tries again by itself.
+    if (socket.active) return;
+    renew = message === SOCKET_UNAUTHENTICATED;
+    connectLater();
+  });
+  socket.on('disconnect', (reason) => {
+    useLive.setState({ connected: false, typing: {} });
+    // The session ended, or the server restarts. A new token tells which.
+    if (reason !== 'io server disconnect') return;
+    renew = true;
+    connectLater();
+  });
+  const renewal = setInterval(() => {
+    if (!socket.connected) return;
+    void window.eclipse.getAccessToken().then((token) => {
+      if (!token.ok || !token.data || token.data === sentToken) return;
+      sentToken = token.data;
+      socket.emit('session:refresh' satisfies ClientEvent, { token: sentToken }, (ack: unknown) => {
+        if (!ackSchema.safeParse(ack).data?.ok) console.warn('The connection was not extended');
+      });
+    });
+  }, TOKEN_CHECK_MS);
+
+  const on = <Event extends ServerEvent>(
+    event: Event,
+    handle: (data: ServerEventData<Event>) => void,
+  ): void => {
+    socket.on(event as string, (data: unknown) => {
+      const parsed = serverEvents[event].safeParse(data);
+      if (parsed.success) handle(parsed.data as ServerEventData<Event>);
+      else console.error(`Received an invalid ${event} event`);
+    });
+  };
+  const setTyping = (channelId: string, userId: string, name: string | null): void => {
+    const key = `${channelId} ${userId}`;
+    clearTimeout(typists.get(key));
+    typists.delete(key);
+    if (name) {
+      typists.set(
+        key,
+        setTimeout(() => {
+          setTyping(channelId, userId, null);
+        }, TYPING_MS),
+      );
+    }
+    useLive.setState(({ typing }) => {
+      const { [userId]: before, ...others } = typing[channelId] ?? {};
+      if (!before && !name) return {};
+      return { typing: { ...typing, [channelId]: { ...others, ...(name && { [userId]: name }) } } };
+    });
+  };
+  const invalidate = (...queryKey: string[]) => {
+    void queryClient.invalidateQueries({ queryKey });
+  };
+
+  on('ready', () => {
+    useLive.setState({ connected: true });
+    // Whatever happened without a connection is not repeated, so it is read again.
+    for (const key of ['servers', 'server', 'messages', 'pins', 'unread']) invalidate(key);
+  });
+  on('server:changed', ({ serverId }) => {
+    invalidate('servers');
+    invalidate('server', serverId);
+    invalidate('unread');
+  });
+  on('message:created', (message) => {
+    setTyping(message.channelId, message.author.id, null);
+    changeTimeline(message.channelId, (timeline) => insert(timeline, message));
+    if (message.author.id === selfId) discard(message.channelId, message.clientNonce);
+    else addUnread(message, selfId);
+  });
+  on('message:updated', (message) => {
+    changeTimeline(message.channelId, (timeline) => update(timeline, message));
+    invalidate('pins', message.channelId);
+  });
+  on('message:deleted', ({ channelId, messageId }) => {
+    changeTimeline(channelId, (timeline) => remove(timeline, messageId));
+    invalidate('pins', channelId);
+  });
+  on('reaction:added', (reaction) => {
+    changeTimeline(reaction.channelId, (timeline) =>
+      react(timeline, reaction, 1, reaction.userId === selfId),
+    );
+  });
+  on('reaction:removed', (reaction) => {
+    changeTimeline(reaction.channelId, (timeline) =>
+      react(timeline, reaction, -1, reaction.userId === selfId),
+    );
+  });
+  on('typing:started', ({ channelId, userId, name }) => {
+    if (userId !== selfId) setTyping(channelId, userId, name);
+  });
+  on('read:updated', ({ channelId }) => {
+    // This device clears its own mark first. If there still is one, another device did it.
+    if (unreadIn(channelId)) invalidate('unread');
+  });
+
+  socket.connect();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    clearInterval(renewal);
+    for (const timer of typists.values()) clearTimeout(timer);
+    socket.disconnect();
+    socket.removeAllListeners();
+    useLive.setState({ connected: null, typing: {} });
+    forgetDrafts();
+    forgetReading();
+  };
+}

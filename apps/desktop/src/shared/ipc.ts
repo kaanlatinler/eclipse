@@ -18,6 +18,8 @@ export interface EclipseBridge {
   signOut(): Promise<void>;
   /** A token that is valid now, or null when nobody is signed in. */
   getAccessToken(options?: { renew: boolean }): Promise<ApiResult<string | null>>;
+  /** Saves an attached file. Takes only signed URLs of our own storage. */
+  saveFile(url: string): Promise<void>;
 }
 
 export const IpcChannel = {
@@ -25,4 +27,5 @@ export const IpcChannel = {
   signIn: 'auth:sign-in',
   signOut: 'auth:sign-out',
   getAccessToken: 'auth:get-access-token',
+  saveFile: 'files:save',
 } as const;

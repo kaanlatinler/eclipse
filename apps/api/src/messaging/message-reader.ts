@@ -65,6 +65,7 @@ export class MessageReader {
     });
     return rows.map((row) => ({
       id: row.id,
+      serverId: options.serverId,
       channelId: required(row.channelId),
       clientNonce: row.clientNonce,
       author: presentPerson(row.author),

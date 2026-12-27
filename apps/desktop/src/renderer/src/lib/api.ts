@@ -26,7 +26,7 @@ export function unwrap<T>(result: ApiResult<T>): T {
   throw new ApiError(result.error);
 }
 
-const { apiUrl } = await window.eclipse.getAppInfo();
+export const { apiUrl } = await window.eclipse.getAppInfo();
 const send = <Schema extends z.ZodType>(call: ApiCall<Schema>) =>
   callApi(window.fetch.bind(window), apiUrl, call);
 

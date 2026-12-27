@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SelfUser } from '@eclipse/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Avatar } from '../components/avatar.js';
+import { Badge } from '../components/badge.js';
 import { Loadable } from '../components/loadable.js';
 import { cn } from '../lib/cn.js';
+import { startLive, useLive } from '../lib/live.js';
+import { unreadQuery } from '../messages/queries.js';
 import { AddServer, NoServers } from '../servers/add-server.js';
 import { serversQuery } from '../servers/queries.js';
 import { ServerScreen } from '../servers/server-screen.js';
@@ -18,6 +21,10 @@ interface ShellProps {
 export function Shell({ self, staysSignedIn }: ShellProps) {
   const [place, setPlace] = useState<{ account: true } | { serverId: string } | null>(null);
   const servers = useQuery(serversQuery);
+  const { data: unread = [] } = useQuery(unreadQuery);
+  const offline = useLive(({ connected }) => connected === false);
+  const { id: selfId } = self;
+  useEffect(() => startLive(selfId), [selfId]);
   const inAccount = place !== null && 'account' in place;
   const chosen = place !== null && 'serverId' in place ? place.serverId : null;
   // The chosen server may be gone: deleted, or left.
@@ -31,11 +38,13 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
         <ul className="flex min-h-0 flex-col gap-3 overflow-y-auto px-3">
           {servers.data?.map(({ id, name }) => {
             const current = !inAccount && id === serverId;
+            const news = unread.filter((entry) => entry.serverId === id);
+            const mentions = news.reduce((sum, entry) => sum + entry.mentions, 0);
             return (
-              <li key={id}>
+              <li key={id} className="relative">
                 <button
                   type="button"
-                  aria-label={name}
+                  aria-label={news.length > 0 ? `${name}, unread` : name}
                   title={name}
                   aria-current={current ? 'page' : undefined}
                   onClick={() => {
@@ -48,6 +57,11 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
                 >
                   <Avatar name={name} className="size-11" />
                 </button>
+                <Badge
+                  count={mentions}
+                  shown={news.length > 0}
+                  className="outline-umbra absolute right-0 bottom-0 outline-3"
+                />
               </li>
             );
           })}
@@ -71,7 +85,15 @@ export function Shell({ self, staysSignedIn }: ShellProps) {
           <Avatar name={self.displayName} color={self.accentColor} className="size-11" />
         </button>
       </nav>
-      <main className="min-h-0 overflow-hidden">
+      <main className="relative min-h-0 overflow-hidden">
+        {offline && (
+          <p
+            role="status"
+            className="bg-raised border-line absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-full border px-4 py-1.5 shadow-lg"
+          >
+            Reconnecting. New messages appear as soon as you’re back.
+          </p>
+        )}
         {inAccount ? (
           <AccountScreen self={self} staysSignedIn={staysSignedIn} />
         ) : (

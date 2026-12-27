@@ -41,8 +41,10 @@ export class ReadingService {
         })),
     );
     if (places.length === 0) return [];
-    const rows = await this.prisma.$queryRaw<{ channelId: string; mentions: number }[]>`
-      SELECT place."channelId", mentioned."count" AS "mentions"
+    const rows = await this.prisma.$queryRaw<
+      { channelId: string; mentions: number; readUpTo: string }[]
+    >`
+      SELECT place."channelId", mentioned."count" AS "mentions", seen."id" AS "readUpTo"
       FROM unnest(
         ${places.map(({ channelId }) => channelId)}::uuid[],
         ${places.map(({ joined }) => joined)}::uuid[]
@@ -71,9 +73,9 @@ export class ReadingService {
           AND m."deletedAt" IS NULL AND m."authorId" <> ${userId}::uuid
       )`;
     const serverOf = new Map(places.map(({ channelId, serverId }) => [channelId, serverId]));
-    return rows.flatMap(({ channelId, mentions }) => {
+    return rows.flatMap(({ channelId, mentions, readUpTo }) => {
       const serverId = serverOf.get(channelId);
-      return serverId ? [{ serverId, channelId, unread: true, mentions }] : [];
+      return serverId ? [{ serverId, channelId, unread: true, mentions, readUpTo }] : [];
     });
   }
 

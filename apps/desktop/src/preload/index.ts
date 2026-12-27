@@ -7,6 +7,7 @@ const bridge: EclipseBridge = {
   signOut: () => ipcRenderer.invoke(IpcChannel.signOut),
   getAccessToken: (options = { renew: false }) =>
     ipcRenderer.invoke(IpcChannel.getAccessToken, options),
+  saveFile: (url) => ipcRenderer.invoke(IpcChannel.saveFile, url),
 };
 
 contextBridge.exposeInMainWorld('eclipse', bridge);
