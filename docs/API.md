@@ -63,7 +63,9 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 | `PATCH /servers/:id/members/:userId/roles` | Roles to add and to remove |
 | `POST /servers/:id/channels`, `PUT /servers/:id/channels/order` | |
 | `PATCH · DELETE /channels/:id`, `GET · PATCH /channels/:id/permissions` | Patch takes only the differences, so two editors do not undo each other |
-| `GET /servers/:id/moderation-log`, `GET /servers/:id/reports`, `POST /servers/:id/reports/:id/resolve` | |
+| `GET /servers/:id/reports?open=&before=` | Reported messages of the channels where you have `MANAGE_MESSAGES`. Never says who reported them |
+| `POST /servers/:id/reports/:id/resolve` | `status` is `RESOLVED` or `DISMISSED`, with a `note`. Closes every open report to the moderators about the same message. `OUT_OF_DATE` if somebody was faster |
+| `GET /servers/:id/moderation-log?userId=&before=` | Needs `BAN_MEMBERS` or `MANAGE_SERVER` |
 
 ### messages
 A place is a channel or a conversation. Their IDs are unique together, so messages have one set of endpoints.
@@ -91,12 +93,21 @@ A place is a channel or a conversation. Their IDs are unique together, so messag
 | `GET /calls`, `POST /calls/:id/decline` | Calls going on in your conversations, and whether they ring for you |
 | `PUT /voice/state`, `DELETE /voice` | Say that you are muted or not listening. Leave wherever you are |
 | `POST /media/webhook` | For LiveKit, which signs it |
-| `GET /notifications`, `PUT /notifications/read` | Mentions, answers, friend requests, server invitations and missed calls, for 90 days. Checked again at each reading: what you can no longer see is not there |
+| `GET /notifications`, `PUT /notifications/read` | Mentions, answers, friend requests, server invitations, missed calls and what moderators did to you, for 90 days. Checked again at each reading: what you can no longer see is not there |
 | `GET · PUT /notification-settings` | `ALL`, `MENTIONS` or `NONE` for a server, a channel or a conversation. `null` returns to the default |
-| `POST /reports` | Report a user, message or server |
+| `POST /reports` | Report a `USER`, `MESSAGE` or `SERVER` that you can see. `to` is `SERVER` for the moderators, only for a message in a channel, or `PLATFORM` |
 
 ### admin
-Platform administrators only: `GET /admin/reports`, `POST /admin/reports/:id/resolve`, `GET /admin/users`, `POST /admin/users/:id/suspend`, `POST /admin/users/:id/reinstate`, `DELETE /admin/servers/:id`, `GET /admin/audit-log`.
+For platform administrators. Everybody else gets a 404.
+
+| | |
+| --- | --- |
+| `GET /admin/reports?open=&type=&userId=&before=`, `POST /admin/reports/:id/resolve` | Reports to the people who run Eclipse, with who sent them |
+| `POST /admin/reports/:id/remove-message`, `GET /admin/reports/:id/files/:fileId/url` | Delete a reported message, open a file in it |
+| `GET /admin/users?q=&status=&before=`, `GET /admin/users/:id` | `q` is the beginning of a name |
+| `POST /admin/users/:id/suspend`, `POST /admin/users/:id/reinstate` | Suspending takes a `reason` and the administrator's `currentPassword` |
+| `GET /admin/servers?q=&before=`, `POST /admin/servers/:id/delete` | Deleting takes the same two |
+| `GET /admin/audit-log?userId=&admin=&before=` | |
 
 ### health
 `GET /health/live` and `GET /health/ready`, outside `/v1`. Nginx does not expose them.
@@ -113,6 +124,6 @@ The client has two events: `session:refresh` with `{ token }`, answered with `{ 
 | --- | --- |
 | `server` | `server:changed` with the server's ID, at most once a second. Something in it changed, or what you can see of it. The client reads the server again. The event says nothing else, so it cannot tell anybody about a hidden channel |
 | `channel` | `message:created`, `message:updated` (also for pins and link previews), `message:deleted`, `reaction:added`, `reaction:removed`, `typing:started`, `voice:changed` with everybody who is in the voice channel now |
-| `user` | `read:updated`, `settings:changed`, `friends:changed`, `conversation:changed`, `presence:changed`, `notification:created`, `notifications:changed`, `call:changed`, and the message events of conversations |
+| `user` | `read:updated`, `settings:changed`, `friends:changed`, `conversation:changed`, `presence:changed`, `notification:created`, `notifications:changed`, `call:changed`, `reports:changed` for whoever may read them, and the message events of conversations |
 
 Message events leave out reactions, because `mine` differs from person to person. Events that end in `changed` only say what to read again. The exact shapes are in `packages/shared/src/events.ts`.

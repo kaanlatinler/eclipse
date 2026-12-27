@@ -53,9 +53,10 @@ export class AdministrationController {
 
   @Get('reports')
   listReports(
+    @CurrentAuth() { userId }: Auth,
     @Query({ schema: adminReportQuerySchema }) query: Parsed<typeof adminReportQuerySchema>,
   ): Promise<Parsed<typeof adminReportPageSchema>> {
-    return this.reports.forPlatform(query);
+    return this.reports.forPlatform(userId, query);
   }
 
   @Post('reports/:id/resolve')
@@ -91,14 +92,18 @@ export class AdministrationController {
 
   @Get('users')
   listUsers(
+    @CurrentAuth() { userId }: Auth,
     @Query({ schema: adminUserQuerySchema }) query: Parsed<typeof adminUserQuerySchema>,
   ): Promise<Parsed<typeof adminUserPageSchema>> {
-    return this.administration.users(query);
+    return this.administration.users(userId, query);
   }
 
   @Get('users/:id')
-  user(@Param('id', id) userId: string): Promise<AdminUserDetail> {
-    return this.administration.user(userId);
+  user(
+    @CurrentAuth() { userId: adminId }: Auth,
+    @Param('id', id) userId: string,
+  ): Promise<AdminUserDetail> {
+    return this.administration.user(adminId, userId);
   }
 
   @Post('users/:id/suspend')
@@ -125,9 +130,10 @@ export class AdministrationController {
 
   @Get('servers')
   listServers(
+    @CurrentAuth() { userId }: Auth,
     @Query({ schema: adminServerQuerySchema }) query: Parsed<typeof adminServerQuerySchema>,
   ): Promise<Parsed<typeof adminServerPageSchema>> {
-    return this.administration.servers(query);
+    return this.administration.servers(userId, query);
   }
 
   @Post('servers/:id/delete')

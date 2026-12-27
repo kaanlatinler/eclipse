@@ -1,6 +1,6 @@
 # Status
 
-**Current phase: 7, the complete desktop app. Pictures, going anywhere by keyboard, first steps, tray, invitation links and updates. Reports and moderation come next.**
+**Current phase: 8, reports, moderation and administration. Testing, profiling and a review of the whole system come next.**
 
 A feature is marked done only after a test has exercised it, not when its code exists.
 
@@ -13,9 +13,9 @@ A feature is marked done only after a test has exercised it, not when its code e
 | 4 | Messages: real time, edits, replies, reactions, attachments, unread, search | Done |
 | 5 | Friends, blocks, direct and group conversations, notifications | Done |
 | 6 | Voice, video, group calls, screen sharing, tested with several real clients | Done |
-| 7 | Complete desktop interface and native integration | In review |
-| 8 | Reports, moderation, administration | Next |
-| 9 | Full test suite, security review, profiling, platform checks | |
+| 7 | Complete desktop interface and native integration | Done |
+| 8 | Reports, moderation, administration | In review |
+| 9 | Full test suite, security review, profiling, platform checks | Next |
 | 10 | Production Compose, installers, updates, backup and restore drill | |
 
 From phase 2 on, each phase ships its own screens, so the app is usable end to end throughout. Phase 7 completes and polishes them.
@@ -47,6 +47,8 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - TURN with the production settings, on one machine: video through UDP, and through TLS on port 443 with UDP blocked.
 - Pictures: type, size and exact dimensions, somebody else's file, a file of another kind, replacing, removing, cleanup. In two running apps: a server and a person get a picture that the other one sees.
 - The desktop app itself: closing to the tray, invitation links, the global mute key, coming back after a crash of the interface, and where the window opens. First steps of a new account, finding servers, channels and people by keyboard, moving between places, the member panel, compact view, and a page that fails while the rest goes on.
+- Reports, the moderation log and platform administration: every endpoint as an outsider, a member, a moderator without the channel and an ordinary person, what each side learns of the other's reports, reports about oneself, two people closing the same one, flooding, a suspended account's sessions, connections and sign-in, and that deleting a server or suspending takes the password.
+- Four people in four running apps: reporting a message to the moderators and past them, handling both, a notification of the deleted message, suspending somebody who is out at once, and deleting a server. The command that makes somebody an administrator.
 - Updating, by hand on Linux: an installed AppImage found the next version on a local server, loaded it, replaced itself and started again.
 - Not yet run on Windows or macOS. Installers for them are configured but not built. The deb is built but not installed anywhere.
 
@@ -59,7 +61,8 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Sharing a screen does not share the sound of the computer.
 - On Linux with Wayland, screen sharing depends on the desktop's own dialog and is not tested.
 - Search finds whole words, not parts of them.
-- Reporting a message comes with phase 8, where somebody can act on the report.
+- A reported file is gone once its author deletes the message. The report keeps the name.
+- Somebody whom moderators took out of a server, or whose message they deleted, is not told the reason.
 - A link preview is lost if the API stops in the seconds before it is ready.
 - Somebody whose connection crashes is shown as online for up to 75 seconds, and in lists that are already open until those are read again.
 - Passwords are not checked against lists of leaked ones, and there is no second factor.

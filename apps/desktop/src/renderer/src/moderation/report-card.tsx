@@ -19,6 +19,8 @@ interface ReportCardProps {
   children?: ReactNode;
   /** What can be done about it. */
   actions?: ReactNode;
+  /** Their picture may be what was reported. */
+  withPicture?: boolean;
   onPerson?: (userId: string) => void;
   onClose: (answer: { status: string; note: string | null }) => Promise<unknown>;
 }
@@ -29,6 +31,7 @@ export function ReportCard({
   what,
   children,
   actions,
+  withPicture = true,
   onPerson = openProfile,
   onClose,
 }: ReportCardProps) {
@@ -39,7 +42,7 @@ export function ReportCard({
         <Avatar
           name={person?.name ?? '?'}
           color={person?.accentColor}
-          picture={person?.avatar}
+          picture={withPicture ? person?.avatar : null}
           className="size-9"
         />
         <div className="min-w-0 grow">

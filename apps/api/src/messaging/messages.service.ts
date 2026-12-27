@@ -283,16 +283,21 @@ export class MessagesService {
     userId: string,
     messageId: string,
     tx: Db,
-  ): Promise<{ authorId: string; serverId: string | null; text: string }> {
+  ): Promise<{
+    authorId: string;
+    serverId: string | null;
+    channelId: string | null;
+    text: string;
+  }> {
     const { authorId, content } = await lockMessage(messageId, tx);
-    const { serverId } = await this.placeOf(userId, messageId, tx);
+    const { serverId, id } = await this.placeOf(userId, messageId, tx);
     const files = await tx.messageAttachment.findMany({
       where: { messageId },
       select: { file: { select: { originalName: true } } },
       orderBy: { position: 'asc' },
     });
     const names = files.map(({ file }) => file.originalName).join(', ');
-    return { authorId, serverId, text: content || names };
+    return { authorId, serverId, channelId: serverId && id, text: content || names };
   }
 
   /** Takes out everything that was in it. Returns its files, to be discarded after the commit. */

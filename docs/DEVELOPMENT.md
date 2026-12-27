@@ -34,6 +34,7 @@ The tests give each app a made-up camera and microphone. To try calls alone, run
 | `pnpm build` | Shared package, API, desktop |
 | `pnpm test` | API unit and integration tests. Needs the services running and migrated |
 | `pnpm test:e2e` | Desktop end-to-end tests. Needs the services and `pnpm build`, and port 4000 free. On Linux without a display, run them through `apps/desktop/e2e/with-display.sh`, which needs `xvfb`, `openbox` and `xdotool` |
+| `pnpm admin grant <username>` | Makes somebody an administrator of the platform. `revoke` takes it back, `list` shows them. Needs `pnpm build`. The app shows it after a restart |
 | `pnpm services:down` | Stop the services and keep their data |
 
 The end-to-end tests run with Chromium's sandbox on, so they do not run as root. If Linux refuses to start the sandbox:

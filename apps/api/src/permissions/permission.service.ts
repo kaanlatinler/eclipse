@@ -34,6 +34,8 @@ export interface ChannelAccess {
   permissions: Set<Permission>;
 }
 
+/** Deleting a server or channel deletes every message in it, which may take a while. */
+const BIG_CHANGE = { timeout: 120_000 };
 type Db = Prisma.TransactionClient;
 type StoredChannel = Channel & { permissions: ChannelPermission[] };
 export interface VisibleChannel {
@@ -263,7 +265,7 @@ export class PermissionService {
       this.prisma.$transaction(async (tx) => {
         await lockServer(serverId, tx);
         return run(tx);
-      }),
+      }, BIG_CHANGE),
     );
     await this.realtime.serverChanged(serverId, affects);
     return result;

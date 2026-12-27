@@ -20,7 +20,6 @@ import {
 } from '@eclipse/shared';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
-import { lockUser } from '../auth/lock-user.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { FilesService, presentFile } from '../files/files.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -36,9 +35,12 @@ import { ModerationLogService } from './moderation-log.service.js';
 const REPORT = { name: 'report', burst: 10, everyMs: 2 * 60_000 };
 const RESOLVE = { name: 'report-resolve', burst: 60, everyMs: 1_000 };
 const PAGE = 30;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 /** How long a closed report, with the text in it, is kept. */
 const KEPT_MS = 180 * DAY_MS;
+/** Of one person. Nobody has that much to report before anything of it is handled. */
+const MOST_OPEN = 100;
 
 type Db = Prisma.TransactionClient;
 
@@ -60,6 +62,18 @@ const adminParts = {
     },
   },
 } satisfies Prisma.ReportInclude;
+
+/** What decides who handles a report, and which ones belong together. */
+const concerned = {
+  id: true,
+  audience: true,
+  targetType: true,
+  messageId: true,
+  targetUserId: true,
+  targetServerId: true,
+  targetServer: { select: { ownerId: true } },
+  message: { select: { channelId: true } },
+} satisfies Prisma.ReportSelect;
 
 /**
  * A report goes either to the moderators of a server, for a message there, or to the platform's
@@ -87,7 +101,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       this.forgetOld().catch((error: unknown) => {
         this.logger.error('Cleanup failed', error instanceof Error ? error.stack : String(error));
       });
-    }, DAY_MS).unref();
+    }, HOUR_MS).unref();
   }
 
   onModuleDestroy(): void {
@@ -96,7 +110,13 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async forgetOld(): Promise<void> {
     await this.prisma.report.deleteMany({
-      where: { resolvedAt: { lt: new Date(Date.now() - KEPT_MS) } },
+      where: {
+        OR: [
+          { resolvedAt: { lt: new Date(Date.now() - KEPT_MS) } },
+          // Its channel is gone, and with it the moderators who could see and close it.
+          { audience: 'SERVER', messageId: null },
+        ],
+      },
     });
   }
 
@@ -111,7 +131,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     const profile = type === 'USER' ? await this.friends.look(userId, targetId) : null;
     const created = await this.prisma.$transaction(async (tx) => {
       // One after another, so that the same report twice at once stays one.
-      await lockUser(userId, tx);
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 7))`;
       let about: Prisma.ReportUncheckedCreateInput;
       const from = { reporterId: userId, audience: to, targetType: type, reason, details };
       if (profile) {
@@ -130,37 +150,41 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         });
         about = { ...from, targetServerId: targetId, snapshot: lines(name, description) };
       } else {
-        const { authorId, serverId, text } = await this.messages.forReport(userId, targetId, tx);
+        const { authorId, serverId, channelId, text } = await this.messages.forReport(
+          userId,
+          targetId,
+          tx,
+        );
         if (authorId === userId) throw invalid('You wrote this yourself');
-        if (to === 'SERVER' && !serverId) throw invalid('Nobody moderates a conversation');
+        if (to === 'SERVER') {
+          if (!serverId || !channelId) throw invalid('Nobody moderates a conversation');
+          const moderators = await this.moderatorsFor({ id: channelId, serverId }, authorId, tx);
+          if (moderators.length === 0) {
+            throw invalid(
+              'Nobody else moderates this channel. Report it to the people who run Eclipse.',
+            );
+          }
+        }
         about = {
           ...from,
           messageId: targetId,
           targetUserId: authorId,
           targetServerId: serverId,
-          snapshot: text.slice(0, 4000),
+          snapshot: cut(text, 4000),
         };
       }
       const { targetUserId = null, targetServerId = null, messageId = null } = about;
       const target = { targetType: type, targetUserId, targetServerId, messageId };
       const same = { reporterId: userId, audience: to, status: 'OPEN', ...target } as const;
       if (await tx.report.findFirst({ where: same })) return null;
-      return tx.report.create({
-        data: about,
-        select: { targetServerId: true, message: { select: { channelId: true } } },
-      });
+      const open = await tx.report.count({ where: { reporterId: userId, status: 'OPEN' } });
+      if (open >= MOST_OPEN)
+        throw invalid('Most of what you reported is still waiting. Try later.');
+      return tx.report.create({ data: about, select: concerned });
     });
     if (!created) return;
-    const { targetServerId: serverId, message } = created;
-    if (to === 'PLATFORM') await this.tellAdmins();
-    else if (serverId && message?.channelId) {
-      const channel = { id: message.channelId, serverId };
-      this.realtime.toUsers(
-        await this.permissions.whoMay(channel, 'MANAGE_MESSAGES'),
-        'reports:changed',
-        { serverId },
-      );
-    }
+    if (to === 'PLATFORM') await this.tellAdmins(created);
+    else await this.tellModerators(created);
   }
 
   async inServer(
@@ -188,19 +212,14 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     answer: z.output<typeof resolveReportSchema>,
   ): Promise<void> {
     await this.throttle.pace(RESOLVE, userId);
-    const channel = await this.prisma.$transaction(async (tx) => {
+    const closed = await this.prisma.$transaction(async (tx) => {
       const report = await tx.report.findFirst({
         where: { ...(await this.moderated(userId, serverId, tx)), id },
-        select: {
-          messageId: true,
-          targetUserId: true,
-          audience: true,
-          message: { select: { channelId: true } },
-        },
+        select: concerned,
       });
-      const { messageId, targetUserId, message } = report ?? {};
-      if (!report || !messageId || !message?.channelId) throw new NotFoundException();
-      await this.close({ audience: 'SERVER', messageId }, userId, answer, tx);
+      const { targetUserId, message } = report ?? {};
+      if (!report || !message?.channelId) throw new NotFoundException();
+      await this.close(report, userId, answer, tx);
       await this.log.record(
         {
           serverId,
@@ -208,30 +227,24 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
           action: 'REPORT_RESOLVED',
           channelId: message.channelId,
           ...(targetUserId && { targetUserId }),
-          reason: answer.note?.slice(0, 500) ?? null,
+          reason: answer.note && cut(answer.note, 500),
         },
         tx,
       );
-      return { id: message.channelId, serverId };
+      return report;
     });
-    this.realtime.toUsers(
-      await this.permissions.whoMay(channel, 'MANAGE_MESSAGES'),
-      'reports:changed',
-      { serverId },
-    );
+    await this.tellModerators(closed);
   }
 
   // For the platform's administrators. The guard of their endpoints has checked that it is one.
 
-  async forPlatform({
-    open,
-    type,
-    userId,
-    before,
-  }: z.output<typeof adminReportQuerySchema>): Promise<z.output<typeof adminReportPageSchema>> {
+  async forPlatform(
+    adminId: string,
+    { open, type, userId, before }: z.output<typeof adminReportQuerySchema>,
+  ): Promise<z.output<typeof adminReportPageSchema>> {
     const reports = await this.prisma.report.findMany({
       where: {
-        audience: 'PLATFORM',
+        ...forAdmin(adminId),
         ...page(open, before),
         ...(type && { targetType: type }),
         ...(userId && { targetUserId: userId }),
@@ -255,25 +268,28 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     answer: z.output<typeof resolveReportSchema>,
     ip: string,
   ): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      const report = await tx.report.findFirst({ where: { id, audience: 'PLATFORM' } });
+    const closed = await this.prisma.$transaction(async (tx) => {
+      const report = await tx.report.findFirst({
+        where: { ...forAdmin(adminId), id },
+        select: concerned,
+      });
       if (!report) throw new NotFoundException();
-      const { messageId } = report;
-      const same = messageId ? { messageId } : { id };
-      await this.close({ audience: 'PLATFORM', ...same }, adminId, answer, tx);
+      await this.close(report, adminId, answer, tx);
       const metadata = { reportId: id, status: answer.status };
       await this.audit.record(
         { event: 'admin.report_resolved', userId: adminId, ip, metadata },
         tx,
       );
+      return report;
     });
-    await this.tellAdmins();
+    await this.tellAdmins(closed);
   }
 
   /** Administrators remove only what somebody reported to them. */
   async removeMessage(adminId: string, id: string, ip: string): Promise<void> {
     const report = await this.prisma.report.findFirst({
-      where: { id, audience: 'PLATFORM', message: { deletedAt: null } },
+      where: { ...forAdmin(adminId), id, message: { deletedAt: null } },
+      select: concerned,
     });
     if (!report?.messageId) throw new NotFoundException();
     const { messageId } = report;
@@ -288,7 +304,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         tx,
       ),
     );
-    await this.tellAdmins();
+    await this.tellAdmins(report);
   }
 
   /** For a file in a reported message. Each look is recorded, because it may be private. */
@@ -299,7 +315,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     ip: string,
   ): Promise<z.output<typeof fileUrlSchema>> {
     const report = await this.prisma.report.findFirst({
-      where: { id, audience: 'PLATFORM', message: { attachments: { some: { fileId } } } },
+      where: { ...forAdmin(adminId), id, message: { attachments: { some: { fileId } } } },
       select: { id: true },
     });
     if (!report) throw new NotFoundException();
@@ -308,9 +324,34 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     return this.files.signedUrl(fileId);
   }
 
-  private async tellAdmins(): Promise<void> {
+  /** Whoever could handle a report about this person. That person hears nothing of it. */
+  private async moderatorsFor(
+    channel: { id: string; serverId: string },
+    aboutId: string | null,
+    db: Db,
+  ): Promise<string[]> {
+    const all = await this.permissions.whoMay(channel, 'MANAGE_MESSAGES', db);
+    return all.filter((id) => id !== aboutId);
+  }
+
+  private async tellModerators({
+    targetServerId,
+    targetUserId,
+    message,
+  }: Concerned): Promise<void> {
+    if (!targetServerId || !message?.channelId) return;
+    const channel = { id: message.channelId, serverId: targetServerId };
+    this.realtime.toUsers(
+      await this.moderatorsFor(channel, targetUserId, this.prisma),
+      'reports:changed',
+      { serverId: targetServerId },
+    );
+  }
+
+  private async tellAdmins({ targetUserId, targetServer }: Concerned): Promise<void> {
+    const about = [targetUserId, targetServer?.ownerId].filter((id) => id != null);
     const admins = await this.prisma.user.findMany({
-      where: { platformRole: 'ADMIN', status: 'ACTIVE' },
+      where: { platformRole: 'ADMIN', status: 'ACTIVE', id: { notIn: about } },
       select: { id: true },
     });
     this.realtime.toUsers(
@@ -341,16 +382,16 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     };
   }
 
+  /** With all open reports about the same thing to the same readers. */
   private async close(
-    where: Prisma.ReportWhereInput,
+    { id, audience, targetType, messageId, targetUserId, targetServerId }: Concerned,
     userId: string,
     { status, note }: z.output<typeof resolveReportSchema>,
     tx: Db,
   ): Promise<void> {
-    const { count } = await tx.report.updateMany({
-      where: { ...where, status: 'OPEN' },
-      data: { status, resolution: note, resolvedById: userId, resolvedAt: new Date() },
-    });
+    const data = { status, resolution: note, resolvedById: userId, resolvedAt: new Date() };
+    // This one first: if it is closed already, newer ones have not been read by anybody.
+    const { count } = await tx.report.updateMany({ where: { id, status: 'OPEN' }, data });
     if (count === 0) {
       throw new ApiError(
         HttpStatus.CONFLICT,
@@ -358,10 +399,32 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         'Somebody else has closed this report',
       );
     }
+    const same = { MESSAGE: { messageId }, USER: { targetUserId }, SERVER: { targetServerId } }[
+      targetType
+    ];
+    // What was reported may be gone. Then nothing tells which reports are about the same.
+    if (Object.values(same).includes(null)) return;
+    await tx.report.updateMany({ where: { audience, targetType, ...same, status: 'OPEN' }, data });
   }
 }
 
 type Row = Prisma.ReportGetPayload<{ include: typeof parts }>;
+type Concerned = Prisma.ReportGetPayload<{ select: typeof concerned }>;
+
+/** Nobody decides about themselves, or learns who reported them. That includes their servers. */
+function forAdmin(adminId: string): Prisma.ReportWhereInput {
+  return {
+    audience: 'PLATFORM',
+    AND: [
+      { OR: [{ targetUserId: null }, { targetUserId: { not: adminId } }] },
+      { OR: [{ targetServerId: null }, { targetServer: { ownerId: { not: adminId } } }] },
+    ],
+  };
+}
+
+/** Not in the middle of a character. */
+const cut = (text: string, length: number): string =>
+  text.slice(0, length).replace(/[\ud800-\udbff]$/, '');
 
 function present(row: Row): ServerReport {
   const { id, reason, details, snapshot, status, message, targetUser, resolvedBy } = row;

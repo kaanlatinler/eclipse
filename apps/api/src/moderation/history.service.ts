@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type {
   auditLogQuerySchema,
   auditLogSchema,
+  ModerationAction,
   ModerationEntry,
   moderationLogQuerySchema,
   moderationLogSchema,
@@ -20,6 +21,16 @@ const parts = {
   targetUser: { select: PERSON },
   channel: { select: { id: true, name: true } },
 } satisfies Prisma.ModerationLogInclude;
+/** These always happen in a channel. Without one, it was deleted. */
+const IN_CHANNELS = [
+  'CHANNEL_CREATED',
+  'CHANNEL_UPDATED',
+  'CHANNEL_DELETED',
+  'CHANNEL_PERMISSIONS_CHANGED',
+  'MESSAGE_REMOVED',
+  'REPORT_RESOLVED',
+  'MEMBER_DISCONNECTED',
+] satisfies ModerationAction[];
 type Row = Prisma.ModerationLogGetPayload<{ include: typeof parts }>;
 
 /** Reads what moderators, administrators and accounts did. Nothing here can be changed. */
@@ -40,25 +51,24 @@ export class HistoryService {
     if (!access.permissions.has('BAN_MEMBERS') && !access.permissions.has('MANAGE_SERVER')) {
       throw forbidden('You don’t have permission to do this');
     }
-    const conditions: Prisma.ModerationLogWhereInput[] = [];
+    // Not even the owner reads here that somebody reported them.
+    const conditions: Prisma.ModerationLogWhereInput[] = [
+      {
+        OR: [
+          { action: { not: 'REPORT_RESOLVED' } },
+          { targetUserId: null },
+          { targetUserId: { not: userId } },
+        ],
+      },
+    ];
     if (about) conditions.push({ OR: [{ actorId: about }, { targetUserId: about }] });
     if (!access.permissions.has('ADMINISTRATOR')) {
       const visible = await this.permissions.visibleChannels(access);
       conditions.push({
         OR: [
           { channelId: { in: visible.map(({ channel }) => channel.id) } },
-          // Of a deleted channel only the name is left, and it may have been a private one.
-          {
-            channelId: null,
-            action: {
-              notIn: [
-                'CHANNEL_CREATED',
-                'CHANNEL_UPDATED',
-                'CHANNEL_DELETED',
-                'CHANNEL_PERMISSIONS_CHANGED',
-              ],
-            },
-          },
+          // Nothing tells any more whether a deleted channel was a private one.
+          { channelId: null, action: { notIn: IN_CHANNELS } },
         ],
       });
     }

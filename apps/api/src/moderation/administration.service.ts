@@ -26,7 +26,10 @@ const USER = {
   _count: { select: { reportsAgainst: OPEN_REPORTS } },
 } satisfies Prisma.UserSelect;
 
-/** Finds people and servers for the platform's administrators. Shows no address of anybody. */
+/**
+ * Finds people and servers for the platform's administrators. Shows no address of anybody, and no
+ * administrator how often they were reported themselves.
+ */
 @Injectable()
 export class AdministrationService {
   constructor(
@@ -34,11 +37,10 @@ export class AdministrationService {
     private readonly history: HistoryService,
   ) {}
 
-  async users({
-    q,
-    status,
-    before,
-  }: z.output<typeof adminUserQuerySchema>): Promise<z.output<typeof adminUserPageSchema>> {
+  async users(
+    adminId: string,
+    { q, status, before }: z.output<typeof adminUserQuerySchema>,
+  ): Promise<z.output<typeof adminUserPageSchema>> {
     const match = q && startsWith(q);
     const rows = await this.prisma.user.findMany({
       where: {
@@ -51,10 +53,10 @@ export class AdministrationService {
       orderBy: { id: 'desc' },
       take: PAGE + 1,
     });
-    return paged(rows, presentUser, PAGE);
+    return paged(rows, (row) => presentUser(row, adminId), PAGE);
   }
 
-  async user(id: string): Promise<AdminUserDetail> {
+  async user(adminId: string, id: string): Promise<AdminUserDetail> {
     const row = await this.prisma.user.findFirst({
       where: { id, emailVerifiedAt: { not: null } },
       select: {
@@ -67,7 +69,7 @@ export class AdministrationService {
     });
     if (!row) throw new NotFoundException();
     return {
-      ...presentUser(row),
+      ...presentUser(row, adminId),
       bio: row.profile?.bio ?? null,
       customStatus: row.profile?.customStatus ?? null,
       serversOwned: row._count.ownedServers,
@@ -76,10 +78,10 @@ export class AdministrationService {
     };
   }
 
-  async servers({
-    q,
-    before,
-  }: z.output<typeof adminServerQuerySchema>): Promise<z.output<typeof adminServerPageSchema>> {
+  async servers(
+    adminId: string,
+    { q, before }: z.output<typeof adminServerQuerySchema>,
+  ): Promise<z.output<typeof adminServerPageSchema>> {
     const rows = await this.prisma.server.findMany({
       where: { ...(before && { id: { lt: before } }), ...(q && { name: startsWith(q) }) },
       include: {
@@ -98,7 +100,7 @@ export class AdministrationService {
         icon: iconFileId,
         owner: presentPerson(owner),
         members: _count.members,
-        openReports: _count.reports,
+        openReports: owner.id === adminId ? 0 : _count.reports,
         createdAt: createdAt.toISOString(),
       }),
       PAGE,
@@ -111,12 +113,15 @@ function startsWith(q: string) {
   return { startsWith: q.replaceAll(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const };
 }
 
-function presentUser(row: Prisma.UserGetPayload<{ select: typeof USER }>): AdminUser {
+function presentUser(
+  row: Prisma.UserGetPayload<{ select: typeof USER }>,
+  adminId: string,
+): AdminUser {
   return {
     ...presentPerson(row),
     status: row.status,
     admin: row.platformRole === 'ADMIN',
-    openReports: row._count.reportsAgainst,
+    openReports: row.id === adminId ? 0 : row._count.reportsAgainst,
     createdAt: row.createdAt.toISOString(),
   };
 }

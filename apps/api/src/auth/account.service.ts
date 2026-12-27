@@ -46,7 +46,8 @@ export class AccountService {
       if (!known?.emailVerifiedAt) return null;
       return this.prisma.$transaction(async (tx) => {
         const user = await lockUser(known.id, tx);
-        if (user.email !== email) return null;
+        // A suspension also voids the codes that are on their way.
+        if (user.email !== email || user.status === 'SUSPENDED') return null;
         await this.audit.record({ event: 'password.reset_requested', userId: known.id, ip }, tx);
         return mails.resetPassword(email, await this.codes.issue(known.id, 'RESET_PASSWORD', tx));
       });

@@ -139,6 +139,54 @@ describe('moderation', () => {
       await moderator.send('post', resolve, { status: 'DISMISSED' }).expect(404);
     });
 
+    it('leave no trace for a moderator whom they are about', async () => {
+      const { owner, moderator, member, channel, path } = await scene();
+      const message = await write(moderator, channel.id, 'Mine');
+      const [hears, handles] = [await listen(moderator), await listen(owner)];
+      await reportMessage(member, message).expect(204);
+      await handles.next('reports:changed');
+      const [{ id } = { id: '' }] = await reportsIn(owner, path);
+      const body = { status: 'RESOLVED', note: 'Third complaint' };
+      await owner.send('post', `${path}/reports/${id}/resolve`, body).expect(204);
+      await handles.next('reports:changed');
+      expect(hears.news).not.toContain('reports:changed');
+      expect(await logOf(owner, path)).toContainEqual(
+        expect.objectContaining({ action: 'REPORT_RESOLVED', reason: 'Third complaint' }),
+      );
+      expect(JSON.stringify(await logOf(moderator, path))).not.toContain('REPORT_RESOLVED');
+    });
+
+    it('are refused if only the author could read them', async () => {
+      const { owner, member, moderator, channel, path } = await scene();
+      const message = await write(owner, channel.id, 'Mine');
+      await reportMessage(member, message).expect(204);
+      await owner.send('delete', `${path}/members/${idOf(moderator)}`).expect(204);
+      await reportMessage(member, await write(owner, channel.id, 'Mine too')).expect(400);
+    });
+
+    it('go with their channel, because nobody could close them any more', async () => {
+      const { owner, member, message, channel } = await scene();
+      await reportMessage(member, message).expect(204);
+      await reportMessage(member, message, { to: 'PLATFORM' }).expect(204);
+      await owner.send('delete', `/channels/${channel.id}`).expect(204);
+      await app.get(ReportsService).forgetOld();
+      const left = await prisma.report.findMany({ where: { reporterId: idOf(member) } });
+      expect(left).toMatchObject([{ audience: 'PLATFORM', snapshot: 'Buy my coins' }]);
+    });
+
+    it('stay open if they came after the one that somebody closes again', async () => {
+      const { owner, moderator, member, message, path } = await scene();
+      await reportMessage(member, message).expect(204);
+      const [{ id } = { id: '' }] = await reportsIn(moderator, path);
+      const resolve = (who: Person) =>
+        who.send('post', `${path}/reports/${id}/resolve`, { status: 'DISMISSED' });
+      const both = await Promise.all([resolve(moderator), resolve(owner)]);
+      expect(both.map(({ status }) => status).sort()).toEqual([204, 409]);
+      await reportMessage(owner, message, { details: 'It got worse' }).expect(204);
+      await resolve(moderator).expect(409);
+      expect(await reportsIn(moderator, path)).toMatchObject([{ details: 'It got worse' }]);
+    });
+
     it('show nothing from a channel that the moderator cannot see', async () => {
       const server = await scene();
       const { owner, moderator, author, path, memberRole } = server;
@@ -268,6 +316,15 @@ describe('moderation', () => {
           { roleId: memberRole.id, permission: 'VIEW_CHANNEL', effect: 'DENY' },
         ])
         .expect(200);
+      const message = await write(owner, secret.id, 'Hidden');
+      await prisma.moderationLog.create({
+        data: {
+          serverId: server.id,
+          channelId: message.placeId,
+          action: 'REPORT_RESOLVED',
+          reason: 'merger-plans leaked',
+        },
+      });
       const look = async (who: Person) => JSON.stringify(await logOf(who, path));
       expect(await look(owner)).toContain('merger-plans');
       expect(await look(moderator)).not.toContain('merger-plans');
@@ -389,6 +446,47 @@ describe('moderation', () => {
       expect(await reportsIn(moderator, path)).toHaveLength(1);
     });
 
+    it('are not shown what is reported about them', async () => {
+      const { owner, member, channel, id } = await scene();
+      const other = await joinAdmin();
+      await setAdmin(owner, 'ADMIN');
+      const hears = await listen(owner);
+      const message = await write(owner, channel.id, 'Mine');
+      await reportMessage(member, message, { to: 'PLATFORM' }).expect(204);
+      await report(member, { type: 'SERVER', targetId: id }).expect(204);
+      const about = `userId=${idOf(owner)}`;
+      const [entry] = await platformReports(other, about);
+      expect(entry).toMatchObject({ snapshot: 'Mine' });
+      expect(await platformReports(owner, about)).toEqual([]);
+      const servers = await platformReports(owner, 'type=SERVER');
+      expect(servers.map(({ server }) => server?.id)).not.toContain(id);
+      const path = `/admin/reports/${entry?.id ?? ''}`;
+      await owner.send('post', `${path}/resolve`, { status: 'DISMISSED' }).expect(404);
+      await owner.send('post', `${path}/remove-message`).expect(404);
+      const count = async (who: Person) =>
+        adminUserDetailSchema.parse(
+          (await who.send('get', `/admin/users/${idOf(owner)}`).expect(200)).body,
+        ).openReports;
+      expect(await count(other)).toBe(1);
+      expect(await count(owner)).toBe(0);
+      expect(hears.news).not.toContain('reports:changed');
+    });
+
+    it('close all reports about one person together', async () => {
+      const { owner, member, author } = await scene();
+      const admin = await joinAdmin();
+      for (const who of [owner, member]) {
+        await report(who, { type: 'USER', targetId: idOf(author) }).expect(204);
+      }
+      const about = `userId=${idOf(author)}`;
+      const [first] = await platformReports(admin, about);
+      const path = `/admin/reports/${first?.id ?? ''}/resolve`;
+      await admin
+        .send('post', path, { status: 'RESOLVED', note: '\u{1f600}'.repeat(300) })
+        .expect(204);
+      expect(await platformReports(admin, about)).toEqual([]);
+    });
+
     it('get reports about people and servers, with how they looked then', async () => {
       const { member, author, id } = await scene();
       const admin = await joinAdmin();
@@ -487,6 +585,8 @@ describe('moderation', () => {
         'Sold stolen accounts',
       );
       await admin.send('post', `${path}/suspend`, body).expect(409);
+      const { email } = target;
+      await target.send('post', '/auth/password/forgot', { email }).expect(202);
 
       const detail = async () =>
         adminUserDetailSchema.parse((await admin.send('get', path).expect(200)).body);
@@ -499,7 +599,9 @@ describe('moderation', () => {
       await target.signIn();
       await target.send('get', '/users/me').expect(200);
       expect((await detail()).status).toBe('ACTIVE');
-      expect(await subjects(target.email)).toContain('Your Eclipse account is open again');
+      const mails = await subjects(target.email);
+      expect(mails).toContain('Your Eclipse account is open again');
+      expect(mails.join()).not.toMatch(/password/i);
     });
 
     it('give a closed account back closed', async () => {

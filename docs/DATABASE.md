@@ -49,7 +49,7 @@ Anything between people locks their user rows in the order of the IDs, so a bloc
 | Membership | Roles and personal allowances. Personal denials stay |
 | Role | Assignments and overrides, by cascade |
 
-`moderation_logs` and `audit_logs` are append-only. Audit entries are kept for 180 days.
+`moderation_logs` and `audit_logs` are append-only. Audit entries and closed reports are kept for 180 days. An open report outlives the message, person or server it is about.
 
 ## Search
 

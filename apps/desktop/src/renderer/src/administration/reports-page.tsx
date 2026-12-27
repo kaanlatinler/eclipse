@@ -87,6 +87,7 @@ function Entry({ report, onGo }: { report: AdminReport } & AdminPageProps) {
     <ReportCard
       report={report}
       what={whatOf(report)}
+      withPicture={type !== 'USER'}
       onPerson={toPerson}
       onClose={(answer) => administer(`reports/${id}/resolve`, answer)}
       actions={
