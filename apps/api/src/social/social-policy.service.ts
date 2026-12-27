@@ -106,6 +106,48 @@ export class SocialPolicy {
     return rows.map(({ userAId, userBId }) => (userAId === userId ? userBId : userAId));
   }
 
+  /** The people somebody has blocked. Only that person may be told. */
+  async blockedBy(userId: string, db: Db = this.prisma): Promise<string[]> {
+    const rows = await db.blockedUser.findMany({ where: { blockerId: userId } });
+    return rows.map(({ blockedId }) => blockedId);
+  }
+
+  async blockersOf(userId: string, db: Db = this.prisma): Promise<string[]> {
+    const rows = await db.blockedUser.findMany({ where: { blockedId: userId } });
+    return rows.map(({ blockerId }) => blockerId);
+  }
+
+  /** Whether anybody of the one list and anybody of the other have blocked each other. */
+  async anyBlock(some: string[], others: string[], db: Db = this.prisma): Promise<boolean> {
+    const found = await db.blockedUser.findFirst({
+      where: {
+        OR: [
+          { blockerId: { in: some }, blockedId: { in: others } },
+          { blockedId: { in: some }, blockerId: { in: others } },
+        ],
+      },
+    });
+    return found !== null;
+  }
+
+  /** The people whose lists somebody is in: friends, and whoever shares a conversation. */
+  async contactsOf(userId: string, db: Db = this.prisma): Promise<Set<string>> {
+    const [friends, partners] = await Promise.all([
+      this.friendIds(userId, db),
+      db.directConversationMember.findMany({
+        where: {
+          leftAt: null,
+          conversation: { members: { some: { userId, leftAt: null } } },
+        },
+        select: { userId: true },
+        distinct: ['userId'],
+      }),
+    ]);
+    const all = new Set([...friends, ...partners.map((partner) => partner.userId)]);
+    all.delete(userId);
+    return all;
+  }
+
   async settingsOf(userId: string, db: Db = this.prisma): Promise<Settings> {
     return settingsOf(await db.userSettings.findUnique({ where: { userId } }));
   }

@@ -7,6 +7,7 @@ import { Field } from '../components/field.js';
 import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
 import { useSettled } from '../lib/use-settled.js';
+import { useBlocked } from '../social/queries.js';
 import type { Place, SearchScope } from './place-view.js';
 import { pinsQuery, searchQuery } from './queries.js';
 import { RichText } from './rich-text.js';
@@ -111,6 +112,7 @@ function Results({
   channels?: Channel[];
   onOpen: PanelProps['onOpen'];
 }) {
+  const blocked = useBlocked();
   return (
     <ul className="space-y-2">
       {messages.map((message) => {
@@ -123,7 +125,9 @@ function Results({
               {channel && <span className="text-muted truncate text-xs">{channel.name}</span>}
             </p>
             <div className="mt-1 line-clamp-4 break-words whitespace-pre-wrap">
-              {content ? (
+              {blocked.has(author.id) ? (
+                <span className="text-muted">From somebody you blocked</span>
+              ) : content ? (
                 <RichText
                   content={content}
                   mentions={message.mentions}

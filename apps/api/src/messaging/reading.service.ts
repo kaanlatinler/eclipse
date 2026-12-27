@@ -12,17 +12,20 @@ import { ApiError } from '../http/api-error.js';
 import { forbidden, PermissionService } from '../permissions/permission.service.js';
 import { inPlace, PlacesService } from '../places/places.service.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
+import { SocialPolicy } from '../social/social-policy.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { PERSON, presentPerson } from '../users/present-person.js';
 import { MessageReader } from './message-reader.js';
 import { MessagesService } from './messages.service.js';
 
+const UNREAD = { name: 'unread', burst: 40, everyMs: 500 };
 const TYPING = { name: 'typing', burst: 5, everyMs: 2_000 };
 const SEARCH = { name: 'search', burst: 10, everyMs: 1_000 };
 /** A search that takes longer ends, and with it its load on the database. */
 const SEARCH_MS = 3_000;
 const SEARCH_PAGE = 25;
 const MAX_COUNTED = 100;
+const MAX_LOOKED_AT = 1_000;
 
 /** What somebody has read, who is writing, and finding messages again. */
 @Injectable()
@@ -31,6 +34,7 @@ export class ReadingService {
     private readonly prisma: PrismaService,
     private readonly permissions: PermissionService,
     private readonly places: PlacesService,
+    private readonly policy: SocialPolicy,
     private readonly messages: MessagesService,
     private readonly reader: MessageReader,
     private readonly throttle: ThrottleService,
@@ -38,11 +42,17 @@ export class ReadingService {
   ) {}
 
   async unread(userId: string): Promise<UnreadPlace[]> {
-    return [...(await this.unreadChannels(userId)), ...(await this.unreadConversations(userId))];
+    await this.throttle.pace(UNREAD, userId);
+    // Whom somebody blocked cannot call for them.
+    const blocked = await this.policy.blockedBy(userId);
+    return [
+      ...(await this.unreadChannels(userId, blocked)),
+      ...(await this.unreadConversations(userId, blocked)),
+    ];
   }
 
   /** Everything counts, because it is all meant for them. */
-  private async unreadConversations(userId: string): Promise<UnreadPlace[]> {
+  private async unreadConversations(userId: string, blocked: string[]): Promise<UnreadPlace[]> {
     const rows = await this.prisma.$queryRaw<
       { placeId: string; mentions: number; readUpTo: string }[]
     >`
@@ -56,10 +66,15 @@ export class ReadingService {
       ) AS seen
       CROSS JOIN LATERAL (
         SELECT count(*)::int AS "count" FROM (
-          SELECT 1 FROM "direct_messages" AS d
-          JOIN "messages" AS m ON m."id" = d."messageId"
-          WHERE d."conversationId" = member."conversationId" AND d."messageId" > seen."id"
-            AND m."deletedAt" IS NULL AND m."authorId" <> ${userId}::uuid
+          SELECT 1 FROM (
+            -- Only so far back, however many of them turn out not to count.
+            SELECT d."messageId" FROM "direct_messages" AS d
+            WHERE d."conversationId" = member."conversationId" AND d."messageId" > seen."id"
+            ORDER BY d."messageId" DESC LIMIT ${MAX_LOOKED_AT}
+          ) AS recent
+          JOIN "messages" AS m ON m."id" = recent."messageId"
+          WHERE m."deletedAt" IS NULL AND m."authorId" <> ${userId}::uuid
+            AND NOT m."authorId" = ANY(${blocked}::uuid[])
             AND m."createdAt" >= member."joinedAt"
           LIMIT ${MAX_COUNTED}
         ) AS found
@@ -69,7 +84,7 @@ export class ReadingService {
   }
 
   /** The channels with something new. What was written before somebody joined is not new. */
-  private async unreadChannels(userId: string): Promise<UnreadPlace[]> {
+  private async unreadChannels(userId: string, blocked: string[]): Promise<UnreadPlace[]> {
     const servers = await this.permissions.forEveryServer(userId);
     const places = servers.flatMap(({ access, channels }) =>
       channels
@@ -81,6 +96,7 @@ export class ReadingService {
         })),
     );
     if (places.length === 0) return [];
+    const silent = [userId, ...blocked];
     const rows = await this.prisma.$queryRaw<
       { channelId: string; mentions: number; readUpTo: string }[]
     >`
@@ -99,18 +115,18 @@ export class ReadingService {
           SELECT m."id" FROM "message_mentions" AS mention
           JOIN "messages" AS m ON m."id" = mention."messageId"
           WHERE mention."userId" = ${userId}::uuid AND mention."messageId" > seen."id"
-            AND m."channelId" = place."channelId" AND m."authorId" <> ${userId}::uuid
+            AND m."channelId" = place."channelId" AND m."authorId" <> ALL(${silent}::uuid[])
           UNION
           SELECT m."id" FROM "messages" AS m
           WHERE m."channelId" = place."channelId" AND m."id" > seen."id"
-            AND m."mentionsEveryone" AND m."authorId" <> ${userId}::uuid
+            AND m."mentionsEveryone" AND m."authorId" <> ALL(${silent}::uuid[])
           LIMIT ${MAX_COUNTED}
         ) AS found
       ) AS mentioned
       WHERE EXISTS (
         SELECT 1 FROM "messages" AS m
         WHERE m."channelId" = place."channelId" AND m."id" > seen."id"
-          AND m."deletedAt" IS NULL AND m."authorId" <> ${userId}::uuid
+          AND m."deletedAt" IS NULL AND m."authorId" <> ALL(${silent}::uuid[])
       )`;
     const serverOf = new Map(places.map(({ channelId, serverId }) => [channelId, serverId]));
     return rows.flatMap(({ channelId, mentions, readUpTo }) => {
@@ -155,7 +171,7 @@ export class ReadingService {
       },
     });
     const { name } = presentPerson(user, user.memberships[0]?.nickname ?? undefined);
-    this.messages.tell(place, 'typing:started', { placeId, userId, name });
+    await this.messages.tell(place, 'typing:started', { placeId, userId, name });
   }
 
   async search(

@@ -90,6 +90,9 @@ export function useMuted(): (place: { serverId: string | null; placeId: string }
   return (place) => levelFor(levels, place) === 'NONE';
 }
 
+export const isBlocked = (userId: string): boolean =>
+  queryClient.getQueryData(friendsQuery.queryKey)?.blocked.some(({ id }) => id === userId) ?? false;
+
 export function useBlocked(): ReadonlySet<string> {
   const { data } = useQuery({ ...friendsQuery, select: blockedIds });
   return data ?? NOBODY;
@@ -117,6 +120,16 @@ export async function refreshPeople(): Promise<void> {
       queryClient.invalidateQueries({ queryKey: [key] }),
     ),
   );
+}
+
+let refreshing: ReturnType<typeof setTimeout> | undefined;
+/** Once for a series of events. */
+export function refreshPeopleSoon(): void {
+  clearTimeout(refreshing);
+  refreshing = setTimeout(() => void refreshPeople(), 200);
+}
+export function forgetRefresh(): void {
+  clearTimeout(refreshing);
 }
 
 export function setPresence(userId: string, presence: Presence): void {

@@ -2,6 +2,7 @@ import {
   type Attachment,
   attachmentSchema,
   type createFileSchema,
+  ErrorCode,
   type Message,
   messageSchema,
   typeOfName,
@@ -10,6 +11,7 @@ import {
 import type { z } from 'zod';
 import { create } from 'zustand';
 import { api, ApiError, currentVisit } from '../lib/api.js';
+import { queryClient } from '../lib/query-client.js';
 import { changeTimeline } from './queries.js';
 import { insert } from './timeline.js';
 
@@ -131,6 +133,10 @@ async function deliver(placeId: string, message: Outgoing): Promise<void> {
   } catch (error) {
     if (!(error instanceof ApiError)) console.error('Sending a message failed:', error);
     const reason = error instanceof ApiError ? error.message : 'Something went wrong.';
+    if (error instanceof ApiError && error.code === ErrorCode.FORBIDDEN) {
+      // What was allowed when the place was read is not any more.
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+    }
     changeOutgoing(placeId, (list) =>
       list.map((other) =>
         other.clientNonce === clientNonce ? { ...other, error: reason } : other,

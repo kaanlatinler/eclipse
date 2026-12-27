@@ -154,7 +154,7 @@ export class MessagesService {
           },
           select: { id: true },
         });
-        if (!place.serverId) await this.conversations.touch(placeId, tx);
+        if (!place.serverId) await this.conversations.touch(placeId, userId, tx);
         const notified = await this.notifications.create(
           await this.toNotify(id, place, userIds, replyTo ? replyTo.authorId : null, tx),
           tx,
@@ -170,7 +170,7 @@ export class MessagesService {
     }
     const { id, place, notified } = stored;
     const message = await this.one(id, place);
-    this.announce(place, 'message:created', message);
+    await this.announce(place, 'message:created', message);
     this.addPreviews(message);
     await this.notifications.announce(notified);
     return message;
@@ -209,7 +209,7 @@ export class MessagesService {
       return place;
     });
     const message = await this.one(messageId, place);
-    this.announce(place, 'message:updated', message);
+    await this.announce(place, 'message:updated', message);
     this.addPreviews(message);
     return message;
   }
@@ -253,7 +253,7 @@ export class MessagesService {
       await this.notifications.withdraw({ messageId }, tx);
       return attachments.map(({ fileId }) => fileId);
     });
-    this.tell(place, 'message:deleted', { placeId: place.id, messageId });
+    await this.tell(place, 'message:deleted', { placeId: place.id, messageId });
     if (fileIds.length > 0) {
       await this.files.discard(fileIds).catch((error: unknown) => {
         // Nobody can reach them any more, and the hourly cleanup tries again.
@@ -270,7 +270,7 @@ export class MessagesService {
         if (error instanceof NotFoundException) return null;
         throw error;
       });
-      if (place) this.announce(place, 'message:updated', await this.one(id, place));
+      if (place) await this.announce(place, 'message:updated', await this.one(id, place));
     });
   }
 
@@ -293,14 +293,26 @@ export class MessagesService {
     return message;
   }
 
-  announce(place: Place, event: 'message:created' | 'message:updated', message: Message): void {
-    this.tell(place, event, message);
+  announce(
+    place: Place,
+    event: 'message:created' | 'message:updated',
+    message: Message,
+  ): Promise<void> {
+    return this.tell(place, event, message);
   }
 
-  /** Reaches exactly the people who can see the place. */
-  tell<Event extends ServerEvent>(place: Place, event: Event, data: ServerEventData<Event>): void {
-    if (place.memberIds) this.realtime.toUsers(place.memberIds, event, data);
-    else this.realtime.toChannel(place.id, event, data);
+  /** Reaches exactly the people who can see the place now, not when the request came in. */
+  async tell<Event extends ServerEvent>(
+    { id, serverId }: Place,
+    event: Event,
+    data: ServerEventData<Event>,
+  ): Promise<void> {
+    if (serverId) {
+      this.realtime.toChannel(id, event, data);
+      return;
+    }
+    const memberIds = await this.conversations.memberIds(id);
+    if (memberIds.length > 0) this.realtime.toUsers(memberIds, event, data);
   }
 
   private async sentBefore(place: Place, clientNonce: string): Promise<Message | null> {
@@ -317,11 +329,11 @@ export class MessagesService {
 
   /**
    * Only people who can see the place are mentioned. The others would learn that it exists.
-   * Nobody is mentioned by somebody they blocked, or who blocked them.
+   * A block changes nothing here, or a name that stays plain would tell of it.
    */
   private async mentionsIn(
     content: string,
-    { viewerId, serverId, memberIds, may, id }: Place,
+    { serverId, memberIds, may, id }: Place,
     tx: Db,
   ): Promise<{ userIds: string[]; everyone: boolean }> {
     const names = new Set(
@@ -343,8 +355,7 @@ export class MessagesService {
       const visible = await this.permissions.visibleTo(serverId, userIds, tx);
       userIds = userIds.filter((userId) => visible.get(userId)?.includes(id));
     }
-    const relations = await this.policy.between(viewerId, userIds, tx);
-    return { userIds: userIds.filter((userId) => !relations.get(userId)?.blocked), everyone };
+    return { userIds, everyone };
   }
 
   /** In conversations, every message counts as unread, so nobody is notified on top. */
@@ -357,17 +368,21 @@ export class MessagesService {
   ): Promise<NewNotification[]> {
     if (!serverId) return [];
     const about = { serverId, channelId, messageId, actorId };
-    const entries: NewNotification[] = mentioned
-      .filter((userId) => userId !== actorId)
-      .map((userId) => ({ ...about, type: 'MENTION', userId }));
-    if (answered && answered !== actorId && !mentioned.includes(answered)) {
+    const entries: NewNotification[] = mentioned.map((userId) => ({
+      ...about,
+      type: 'MENTION',
+      userId,
+    }));
+    if (answered && !mentioned.includes(answered)) {
       const visible = await this.permissions.visibleTo(serverId, [answered], tx);
-      const relation = (await this.policy.between(actorId, [answered], tx)).get(answered);
-      if (visible.get(answered)?.includes(channelId) && !relation?.blocked) {
+      if (visible.get(answered)?.includes(channelId)) {
         entries.push({ ...about, type: 'REPLY', userId: answered });
       }
     }
-    return entries;
+    const people = entries.map(({ userId }) => userId);
+    const relations = await this.policy.between(actorId, people, tx);
+    // The author is not among the relations, so nobody hears about their own messages.
+    return entries.filter(({ userId }) => relations.get(userId)?.blocked === false);
   }
 }
 

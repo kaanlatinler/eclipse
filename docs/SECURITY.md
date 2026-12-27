@@ -60,9 +60,11 @@ An ID the caller may not see returns 404, the same as one that does not exist.
 
 `SocialPolicy` decides contact between two people and what one sees of the other. Every path uses it: friend requests, conversations, groups, server invitations and mentions, and calls from phase 6 on. A block cuts all of them, in both directions.
 
+- Somebody can write in a conversation of two if the other person takes messages from them now, or has written there. So whoever was written to can answer, and a conversation opened in advance gives no right for later.
 - In a conversation of two, a block ends writing, editing, reacting, pinning and typing. Both can still read what they have, and delete their own messages.
-- Two people who blocked each other can stay in the same server or group, where neither is notified of the other, and the app folds the messages away. Nobody can put them into a group together.
-- A refusal says the same for a block, a privacy setting and an account that does not exist, so nobody learns which it was.
+- In a server or group that both are in, the one who blocked hears nothing of the other: no notification, no unread count, and the app folds the messages away. Nobody can put the two into a new group together.
+- Only the owner of a group adds people, so nobody can bring back whom the owner removed.
+- A refusal says the same for a block, a privacy setting and an account that does not exist, so nobody learns which it was. The person who was blocked gets no event unless they lose a friendship or a request by it, and mentions and search look as before. What remains: somebody who can no longer write can guess why, and a third person who may write to both notices that the two cannot be put into one group.
 - Each person decides who can ask for friendship, start a conversation, see their presence and see their profile: everyone, people from shared servers, friends or nobody. Whoever is invisible looks offline everywhere.
 - Notifications hold no text. The beginning of a message is read when somebody asks for the list, and only if they can still see it. Conversations create no notifications at all, only unread counts.
 - Whoever is added to a group sees its history. The app says so before.

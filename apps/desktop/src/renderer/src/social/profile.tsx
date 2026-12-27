@@ -127,7 +127,7 @@ function Actions({ user }: { user: User }) {
           <Confirm
             trigger={<Button variant="danger">Block</Button>}
             title={`Block ${name}?`}
-            description="They can’t write to you, add you as a friend or invite you, and you can’t do so either. They aren’t told."
+            description="You can no longer write to each other directly, become friends or invite each other. In servers and groups that you share, what they write is folded away and never notifies you. They aren’t told."
             action="Block"
             onConfirm={() => changePeople('PUT', `/blocks/${id}`)}
           />

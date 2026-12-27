@@ -10,6 +10,7 @@ import {
 } from '@eclipse/shared';
 import type { z } from 'zod';
 import { lockUser } from '../auth/lock-user.js';
+import { ConversationsService } from '../conversations/conversations.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { withoutUndefined } from '../database/without-undefined.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -19,13 +20,16 @@ import { PresenceService } from '../presence/presence.service.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { PERSON, presentPerson } from '../users/present-person.js';
-import { directKey, SocialPolicy } from './social-policy.service.js';
+import { type Relationship, SocialPolicy } from './social-policy.service.js';
 
 const REQUEST = { name: 'friend-request', burst: 20, everyMs: 30_000 };
 /** To the same person again, after they declined. */
 const REPEAT = { name: 'friend-request-again', burst: 3, everyMs: 6 * 60 * 60 * 1000 };
 const CHANGE = { name: 'social-change', burst: 30, everyMs: 2_000 };
 const LOOK_UP = { name: 'user-look-up', burst: 60, everyMs: 500 };
+const READ = { name: 'friend-list', burst: 40, everyMs: 500 };
+/** Each such change makes many people read again. */
+const AUDIENCE = { name: 'audience-change', burst: 5, everyMs: 30_000 };
 const MAX_FRIENDS = 1_000;
 const MAX_REQUESTS = 100;
 const MAX_BLOCKED = 1_000;
@@ -38,6 +42,7 @@ type Db = Prisma.TransactionClient;
 export class FriendsService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly conversations: ConversationsService,
     private readonly policy: SocialPolicy,
     private readonly presence: PresenceService,
     private readonly notifications: NotificationsService,
@@ -46,6 +51,7 @@ export class FriendsService {
   ) {}
 
   async list(userId: string): Promise<Friends> {
+    await this.throttle.pace(READ, userId);
     const [friendIds, requests, blocks] = await Promise.all([
       this.policy.friendIds(userId),
       this.prisma.friendRequest.findMany({
@@ -163,14 +169,13 @@ export class FriendsService {
     if (count > 0) await this.tell([userId, otherId], true);
   }
 
-  /** Ends the friendship as well. The other person is not told, only that they are no friends. */
+  /** Ends the friendship as well. The other person only hears of what they lose by it. */
   async block(userId: string, otherId: string): Promise<void> {
     await this.throttle.pace(CHANGE, userId);
-    const exists = await this.prisma.user.findUnique({ where: { id: otherId } });
-    if (!exists || exists.status === 'DELETED' || otherId === userId) {
+    const relation = (await this.policy.between(userId, [otherId])).get(otherId);
+    if (!relation || !(await this.isKnown(userId, otherId, relation)))
       throw new NotFoundException();
-    }
-    await this.together(userId, otherId, async (tx) => {
+    const noticed = await this.together(userId, otherId, async (tx) => {
       if ((await tx.blockedUser.count({ where: { blockerId: userId } })) >= MAX_BLOCKED) {
         throw limit(`You can block ${MAX_BLOCKED} people`);
       }
@@ -178,54 +183,58 @@ export class FriendsService {
         data: [{ blockerId: userId, blockedId: otherId }],
         skipDuplicates: true,
       });
-      await tx.friendship.deleteMany({ where: pair(userId, otherId) });
-      await this.endRequests(userId, otherId, tx);
+      const friendship = await tx.friendship.deleteMany({ where: pair(userId, otherId) });
+      const requests = await this.endRequests(userId, otherId, tx);
       await this.notifications.withdraw({ userId, actorId: otherId }, tx);
+      return friendship.count + requests > 0;
     });
-    await this.tell([userId, otherId], true);
+    // An event without a reason would say what happened.
+    if (noticed) await this.tell([userId, otherId], true);
+    else await this.tell([userId], true, otherId);
   }
 
   async unblock(userId: string, otherId: string): Promise<void> {
+    await this.throttle.pace(CHANGE, userId);
     const { count } = await this.prisma.blockedUser.deleteMany({
       where: { blockerId: userId, blockedId: otherId },
     });
-    if (count > 0) await this.tell([userId, otherId], true);
+    if (count > 0) await this.tell([userId], true, otherId);
+  }
+
+  /** Whether somebody can know that this person exists. */
+  private async isKnown(
+    userId: string,
+    otherId: string,
+    relation: Relationship | undefined,
+  ): Promise<boolean> {
+    if (!relation) return false;
+    return (
+      relation.friend ||
+      relation.sharesServer ||
+      relation.blockedByViewer ||
+      this.policy.allows(relation, 'profileVisibleTo') ||
+      (await this.prisma.friendRequest.findFirst({ where: betweenThem(userId, otherId) })) !==
+        null ||
+      (await this.policy.contactsOf(userId)).has(otherId)
+    );
   }
 
   /** 404 for somebody the person has nothing to do with, unless their profile is for everybody. */
   async look(userId: string, otherId: string): Promise<User> {
     await this.throttle.pace(LOOK_UP, userId);
-    const [user, relations, request, direct] = await Promise.all([
+    const [user, relations, request] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: otherId },
         select: { ...PERSON, status: true, profile: true },
       }),
       this.policy.between(userId, [otherId]),
-      this.prisma.friendRequest.findFirst({
-        where: {
-          OR: [
-            { senderId: userId, receiverId: otherId },
-            { senderId: otherId, receiverId: userId },
-          ],
-        },
-      }),
-      this.prisma.directConversation.findUnique({
-        where: { directKey: directKey(userId, otherId) },
-        select: { id: true },
-      }),
+      this.prisma.friendRequest.findFirst({ where: betweenThem(userId, otherId) }),
     ]);
     if (!user?.profile || user.status === 'DELETED') throw new NotFoundException();
     const self = otherId === userId;
     const relation = relations.get(otherId);
     const open = self || this.policy.allows(relation, 'profileVisibleTo');
-    const known =
-      open ||
-      relation?.friend ||
-      relation?.sharesServer ||
-      relation?.blockedByViewer ||
-      request !== null ||
-      (await this.presence.contactsOf(userId)).has(otherId);
-    if (!known) throw new NotFoundException();
+    if (!self && !(await this.isKnown(userId, otherId, relation))) throw new NotFoundException();
     const presence = self
       ? await this.presence.own(userId)
       : ((await this.presence.seen(relations)).get(otherId) ?? 'OFFLINE');
@@ -242,18 +251,19 @@ export class FriendsService {
       relation: state,
       requestId: request?.id ?? null,
       canRequest: state === 'NONE' && this.policy.allows(relation, 'friendRequestsFrom'),
-      // Whoever was written to can always answer, until one of them blocks the other.
-      canMessage:
-        this.policy.allows(relation, 'directMessagesFrom') ||
-        (direct !== null && relation?.active === true && !relation.blocked),
+      canMessage: !self && (await this.conversations.canReach(userId, otherId, relation)),
     };
   }
 
-  /** People somebody already has something to do with, by the beginning of a name. */
+  /**
+   * People somebody already has something to do with, by the beginning of a name. Those who
+   * blocked them stay in: somebody missing here but not elsewhere would tell of the block.
+   */
   async search(userId: string, q: string): Promise<Person[]> {
     await this.throttle.pace(LOOK_UP, userId);
     const start = `${q.toLowerCase().replaceAll(/[\\%_]/g, '\\$&')}%`;
-    const friendsAndPartners = [...(await this.presence.contactsOf(userId))];
+    const blocked = await this.policy.blockedBy(userId);
+    const friendsAndPartners = [...(await this.policy.contactsOf(userId))];
     const found = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT u."id" FROM "users" AS u
       JOIN "user_profiles" AS p ON p."userId" = u."id"
@@ -267,11 +277,7 @@ export class FriendsService {
             WHERE mine."userId" = ${userId}::uuid AND theirs."userId" = u."id"
           )
         )
-        AND NOT EXISTS (
-          SELECT 1 FROM "blocked_users" AS b
-          WHERE (b."blockerId" = ${userId}::uuid AND b."blockedId" = u."id")
-             OR (b."blockedId" = ${userId}::uuid AND b."blockerId" = u."id")
-        )
+        AND NOT u."id" = ANY(${blocked}::uuid[])
       ORDER BY u."username" LIMIT ${MAX_FOUND}`;
     const people = await this.prisma.user.findMany({
       where: { id: { in: found.map(({ id }) => id) } },
@@ -291,15 +297,23 @@ export class FriendsService {
   ): Promise<Settings> {
     await this.throttle.pace(CHANGE, userId);
     const data = withoutUndefined(changes);
+    const before = await this.settings(userId);
+    const audience = (['presenceVisibleTo', 'profileVisibleTo'] as const).some(
+      (name) => changes[name] !== undefined && changes[name] !== before[name],
+    );
+    if (audience) await this.throttle.pace(AUDIENCE, userId);
     await this.prisma.userSettings.upsert({
       where: { userId },
       create: { userId, ...data },
       update: data,
     });
     this.realtime.toUsers([userId], 'settings:changed', {});
-    if (changes.presenceVisibleTo ?? changes.profileVisibleTo) {
+    if (audience) {
       // They may see more now, or less. What they had is read again.
-      this.realtime.toUsers(await this.presence.contactsOf(userId), 'friends:changed', {});
+      const contacts = await this.policy.contactsOf(userId);
+      const relations = await this.policy.between(userId, contacts);
+      const open = [...relations].filter(([, { blocked }]) => !blocked).map(([id]) => id);
+      if (open.length > 0) this.realtime.toUsers(open, 'friends:changed', {});
     }
     if (changes.chosenPresence) await this.presence.announce(userId);
     return this.settings(userId);
@@ -331,12 +345,10 @@ export class FriendsService {
     );
   }
 
-  private async endRequests(a: string, b: string, tx: Db): Promise<void> {
-    const either = [
-      { senderId: a, receiverId: b },
-      { senderId: b, receiverId: a },
-    ];
-    await tx.friendRequest.deleteMany({ where: { OR: either } });
+  /** Returns how many there were. */
+  private async endRequests(a: string, b: string, tx: Db): Promise<number> {
+    const { OR: either } = betweenThem(a, b);
+    const { count } = await tx.friendRequest.deleteMany({ where: { OR: either } });
     await this.notifications.withdraw(
       {
         type: 'FRIEND_REQUEST',
@@ -344,21 +356,28 @@ export class FriendsService {
       },
       tx,
     );
+    return count;
   }
 
   /** `contact` if it changes whether they can write to each other. */
-  private async tell(userIds: [string, string], contact: boolean): Promise<void> {
+  private async tell(
+    userIds: [string, string] | [string],
+    contact: boolean,
+    otherId = userIds[1],
+  ): Promise<void> {
     this.realtime.toUsers(userIds, 'friends:changed', {});
     this.realtime.toUsers(userIds, 'notifications:changed', {});
-    if (!contact) return;
-    const direct = await this.prisma.directConversation.findUnique({
-      where: { directKey: directKey(...userIds) },
-      select: { id: true },
-    });
-    if (direct) {
-      this.realtime.toUsers(userIds, 'conversation:changed', { conversationId: direct.id });
-    }
+    if (contact && otherId) await this.conversations.announceDirect(userIds, otherId);
   }
+}
+
+function betweenThem(a: string, b: string) {
+  return {
+    OR: [
+      { senderId: a, receiverId: b },
+      { senderId: b, receiverId: a },
+    ],
+  };
 }
 
 function pair(a: string, b: string): { userAId: string; userBId: string } {

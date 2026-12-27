@@ -13,7 +13,13 @@ import { addUnread, changeTimeline, forgetReading, unreadIn } from '../messages/
 import { insert, react, remove, update } from '../messages/timeline.js';
 import { forgetNotifications, notifyOf, notifyOfMessage } from '../social/desktop-notifications.js';
 import { closeProfile } from '../social/profile.js';
-import { friendsQuery, moveUp, refreshPeople, setPresence } from '../social/queries.js';
+import {
+  moveUp,
+  isBlocked,
+  forgetRefresh,
+  refreshPeopleSoon,
+  setPresence,
+} from '../social/queries.js';
 import { apiUrl, setSelf } from './api.js';
 import { watchIdle } from './idle.js';
 import { go } from './navigation.js';
@@ -157,11 +163,13 @@ export function startLive(selfId: string): () => void {
     setTyping(message.placeId, message.author.id, null);
     changeTimeline(message.placeId, (timeline) => insert(timeline, message));
     if (message.author.id === selfId) discard(message.placeId, message.clientNonce);
-    else {
+    else if (!isBlocked(message.author.id)) {
       addUnread(message, selfId);
       notifyOfMessage(message, selfId);
     }
-    if (!message.serverId) moveUp(message.placeId, message.createdAt);
+    if (!message.serverId && !isBlocked(message.author.id)) {
+      moveUp(message.placeId, message.createdAt);
+    }
   });
   on('message:updated', (message) => {
     changeTimeline(message.placeId, (timeline) => update(timeline, message));
@@ -182,9 +190,7 @@ export function startLive(selfId: string): () => void {
     );
   });
   on('typing:started', ({ placeId, userId, name }) => {
-    const people = queryClient.getQueryData(friendsQuery.queryKey);
-    if (people?.blocked.some(({ id }) => id === userId)) return;
-    if (userId !== selfId) setTyping(placeId, userId, name);
+    if (userId !== selfId && !isBlocked(userId)) setTyping(placeId, userId, name);
   });
   on('read:updated', ({ placeId }) => {
     // This device clears its own mark first. If there still is one, another device did it.
@@ -192,7 +198,7 @@ export function startLive(selfId: string): () => void {
   });
 
   on('friends:changed', () => {
-    void refreshPeople();
+    refreshPeopleSoon();
   });
   on('conversation:changed', () => {
     invalidate('conversations');
@@ -231,6 +237,7 @@ export function startLive(selfId: string): () => void {
     forgetReading();
     forgetNotifications();
     closeProfile();
+    forgetRefresh();
     go(null);
   };
 }

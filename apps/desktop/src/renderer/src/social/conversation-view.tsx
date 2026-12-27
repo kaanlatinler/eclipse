@@ -40,7 +40,8 @@ export function ConversationView({
   conversationId: string;
   self: SelfUser;
 }) {
-  const conversations = useQuery(conversationsQuery);
+  // Read again on arrival: nobody is told when somebody else stops taking their messages.
+  const conversations = useQuery({ ...conversationsQuery, staleTime: 0 });
   return (
     <Loadable query={conversations} what="the conversation">
       {(list) => {

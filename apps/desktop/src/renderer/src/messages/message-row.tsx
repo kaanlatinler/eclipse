@@ -8,6 +8,7 @@ import { IconButton } from '../components/icon-button.js';
 import { api } from '../lib/api.js';
 import { cn } from '../lib/cn.js';
 import { openProfile } from '../social/profile.js';
+import { useBlocked } from '../social/queries.js';
 import { Attachments, LinkPreviews } from './attachments.js';
 import { changeDraft } from './drafts.js';
 import { EmojiPicker } from './emoji-picker.js';
@@ -49,7 +50,10 @@ export const MessageRow = memo(function MessageRow({
   onJump,
 }: MessageRowProps) {
   const { id, author, content, createdAt, editedAt, replyTo } = message;
-  const meant = message.mentionsEveryone || message.mentions.some((person) => person.id === selfId);
+  const blocked = useBlocked();
+  const meant =
+    !blocked.has(author.id) &&
+    (message.mentionsEveryone || message.mentions.some((person) => person.id === selfId));
   const reaction = useReaction(id);
   return (
     <li
@@ -74,7 +78,7 @@ export const MessageRow = memo(function MessageRow({
           {replyTo.author ? (
             <span className="truncate">
               <span className="font-semibold">{replyTo.author.name}</span>{' '}
-              {replyTo.content || 'a file'}
+              {blocked.has(replyTo.author.id) ? 'whom you blocked' : replyTo.content || 'a file'}
             </span>
           ) : (
             'a deleted message'

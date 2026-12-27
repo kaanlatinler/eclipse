@@ -42,7 +42,7 @@ docs/
 
 ## Backend modules
 
-Each module owns its tables. Another module reads or writes them only through the owner's exported service. There are two exceptions, because every module depends on them and they must see one consistent state: `PermissionService` reads `servers`, `members` and `channels` itself, and `SocialPolicy` reads whether two people share a server.
+Each module owns its tables. Another module reads or writes them only through the owner's exported service. There are two exceptions, because every module depends on them and they must see one consistent state: `PermissionService` reads `servers`, `members` and `channels` itself, and `SocialPolicy` reads whether two people share a server or a conversation.
 
 | Module | Owns |
 | --- | --- |

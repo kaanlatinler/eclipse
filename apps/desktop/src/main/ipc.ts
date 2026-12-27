@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { type EclipseBridge, IpcChannel } from '../shared/ipc.js';
 import type { Auth } from './auth.js';
 import { API_URL, STORAGE_URL } from './config.js';
-import { showNotification } from './notifications.js';
+import { closeNotifications, showNotification } from './notifications.js';
 import { isTrustedSender } from './security.js';
 
 const storageUrl = z.url().refine((url) => new URL(url).href.startsWith(STORAGE_URL));
@@ -45,10 +45,15 @@ export function registerIpc({ auth, staysSignedIn, devUrl }: IpcOptions): void {
     staysSignedIn: await staysSignedIn(),
   }));
   handle('signIn', z.tuple([credentialsSchema]), (credentials) => auth.signIn(credentials));
-  handle('signOut', z.tuple([]), () => auth.signOut());
-  handle('getAccessToken', z.tuple([z.strictObject({ renew: z.boolean() })]), ({ renew }) =>
-    auth.getAccessToken(renew),
-  );
+  handle('signOut', z.tuple([]), () => {
+    closeNotifications();
+    return auth.signOut();
+  });
+  handle('getAccessToken', z.tuple([z.strictObject({ renew: z.boolean() })]), async ({ renew }) => {
+    const token = await auth.getAccessToken(renew);
+    if (token.ok && token.data === null) closeNotifications();
+    return token;
+  });
   handle('getIdleSeconds', z.tuple([]), () => Promise.resolve(powerMonitor.getSystemIdleTime()));
   handle('showNotification', z.tuple([notificationSchema]), (notification, sender) => {
     showNotification(notification, sender);

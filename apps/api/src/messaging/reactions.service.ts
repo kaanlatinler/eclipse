@@ -46,7 +46,7 @@ export class ReactionsService {
       return count > 0;
     });
     if (!changed) return;
-    this.messages.tell(place, on ? 'reaction:added' : 'reaction:removed', {
+    await this.messages.tell(place, on ? 'reaction:added' : 'reaction:removed', {
       placeId: place.id,
       messageId,
       emoji,
@@ -71,8 +71,9 @@ export class ReactionsService {
       await tx.pinnedMessage.create({ data: { messageId, pinnedById: userId } });
       return true;
     });
-    if (changed)
-      this.messages.announce(place, 'message:updated', await this.messages.one(messageId, place));
+    if (!changed) return;
+    const message = await this.messages.one(messageId, place);
+    await this.messages.announce(place, 'message:updated', message);
   }
 
   /** Newest message first. */

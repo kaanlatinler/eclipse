@@ -260,5 +260,30 @@ test('a block ends contact, and folds away what the other one wrote', async () =
 
   await go(ben, 'Friends');
   await ben.button(`Unblock ${ada.username}`).click();
+  await expect(ben.button(`Unblock ${ada.username}`)).toBeHidden();
+  // Ada is told neither of the block nor of its end, but finds out by looking.
+  await go(ada, 'Friends');
+  await ada.button(ben.username).click();
   await expect(composer(ada, ben.username)).toBeVisible();
+});
+
+test('notifications disappear when the person signs out', async () => {
+  const open = await cem.app.evaluate(({ Notification }) => {
+    const closed: string[] = [];
+    Reflect.set(globalThis, 'closedTexts', closed);
+    Notification.prototype.close = function (this: Electron.Notification) {
+      closed.push(this.body);
+    };
+    return (Reflect.get(globalThis, 'shown') as unknown[]).length;
+  });
+  await lookAway(cem);
+  await go(ada, 'Friends');
+  await ada.button(`Message ${cem.username}`).click();
+  await say(ada, cem.username, 'not for others');
+  await expect.poll(async () => (await shownTo(cem)).length).toBe(open + 1);
+  await cem.button('Your account').click();
+  await cem.button('Sign out').click();
+  await expect(cem.heading('Sign in to Eclipse')).toBeVisible();
+  const closed = await cem.app.evaluate(() => Reflect.get(globalThis, 'closedTexts') as string[]);
+  expect(closed).toContain('not for others');
 });

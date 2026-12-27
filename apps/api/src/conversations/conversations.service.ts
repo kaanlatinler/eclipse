@@ -21,6 +21,7 @@ import { PERSON, presentPerson } from '../users/present-person.js';
 
 const OPEN = { name: 'conversation-open', burst: 10, everyMs: 10_000 };
 const CHANGE = { name: 'conversation-change', burst: 20, everyMs: 3_000 };
+const READ = { name: 'conversation-list', burst: 40, everyMs: 500 };
 const MAX_LISTED = 200;
 
 type Db = Prisma.TransactionClient;
@@ -67,11 +68,39 @@ export class ConversationsService {
       conversation.type === 'DIRECT'
         ? await this.policy.between(userId, memberIds, db)
         : new Map<string, Relationship>();
-    return { conversation, memberIds, canWrite: isOpen(userId, conversation, relations) };
+    return { conversation, memberIds, canWrite: this.isOpen(userId, conversation, relations) };
+  }
+
+  /** Everybody in it at this moment. */
+  async memberIds(id: string): Promise<string[]> {
+    const rows = await this.prisma.directConversationMember.findMany({
+      where: { conversationId: id, leftAt: null },
+      select: { userId: true },
+    });
+    return rows.map((row) => row.userId);
+  }
+
+  /** Whether the person can write to somebody, in a conversation that exists or a new one. */
+  async canReach(
+    userId: string,
+    otherId: string,
+    relation: Relationship | undefined,
+  ): Promise<boolean> {
+    if (this.policy.allows(relation, 'directMessagesFrom')) return true;
+    const existing = await this.prisma.directConversation.findUnique({
+      where: { directKey: directKey(userId, otherId) },
+      include: whole,
+    });
+    return (
+      existing !== null &&
+      relation !== undefined &&
+      this.isOpen(userId, existing, new Map([[otherId, relation]]))
+    );
   }
 
   /** The most recent ones, without those that were closed since. */
   async list(userId: string): Promise<Conversation[]> {
+    await this.throttle.pace(READ, userId);
     const rows = await this.prisma.directConversation.findMany({
       where: { members: { some: { userId, leftAt: null, hiddenAt: null } } },
       include: whole,
@@ -176,7 +205,12 @@ export class ConversationsService {
 
   async add(userId: string, id: string, newId: string): Promise<void> {
     await this.throttle.pace(CHANGE, userId);
-    const memberIds = await this.changeGroup(userId, id, async (tx, { memberIds: present }) => {
+    const memberIds = await this.changeGroup(userId, id, async (tx, found) => {
+      // Otherwise anybody could bring back whom the owner removed.
+      if (found.conversation.ownerId !== userId) {
+        throw forbidden('Only the owner of a group can add people');
+      }
+      const present = found.memberIds;
       if (present.includes(newId)) return [];
       if (present.length >= MAX_GROUP_MEMBERS) {
         throw new ApiError(
@@ -207,21 +241,49 @@ export class ConversationsService {
         throw forbidden('Only the owner of a group can remove somebody');
       }
       if (!found.memberIds.includes(targetId)) throw new NotFoundException();
-      await tx.directConversationMember.update({
-        where: { conversationId_userId: { conversationId: id, userId: targetId } },
-        data: { leftAt: new Date() },
-      });
-      const [next] = found.memberIds.filter((memberId) => memberId !== targetId);
-      if (!next) {
-        // Nobody could ever read it again. Its files go with the next cleanup.
-        await tx.message.deleteMany({ where: { direct: { conversationId: id } } });
-        await tx.directConversation.delete({ where: { id } });
-      } else if (ownerId === targetId) {
-        await tx.directConversation.update({ where: { id }, data: { ownerId: next } });
-      }
+      await this.drop(targetId, found.conversation, tx);
       return [];
     });
     this.announce(memberIds, id);
+  }
+
+  /** Before the lock on the person, in the same order as every other change to a group. */
+  async lockGroupsOf(userId: string, tx: Db): Promise<void> {
+    await tx.$queryRaw`
+      SELECT 1 FROM "direct_conversations"
+      WHERE "type" = 'GROUP' AND "id" IN (
+        SELECT "conversationId" FROM "direct_conversation_members"
+        WHERE "userId" = ${userId}::uuid AND "leftAt" IS NULL
+      )
+      ORDER BY "id" FOR UPDATE`;
+  }
+
+  /** Part of deleting an account. Conversations of two stay, for the other person to read. */
+  async leaveAll(userId: string, tx: Db): Promise<void> {
+    const groups = await tx.directConversation.findMany({
+      where: { type: 'GROUP', members: { some: { userId, leftAt: null } } },
+      include: whole,
+    });
+    for (const group of groups) await this.drop(userId, group, tx);
+  }
+
+  private async drop(
+    userId: string,
+    { id, ownerId, members }: StoredConversation,
+    tx: Db,
+  ): Promise<void> {
+    await tx.directConversationMember.update({
+      where: { conversationId_userId: { conversationId: id, userId } },
+      data: { leftAt: new Date() },
+    });
+    const next = members.find((member) => member.userId !== userId);
+    if (!next) {
+      // Nobody could ever read it again. Its files go with the next cleanup.
+      await tx.message.deleteMany({ where: { direct: { conversationId: id } } });
+      await tx.directConversation.delete({ where: { id } });
+    } else if (ownerId === userId) {
+      await tx.directConversation.update({ where: { id }, data: { ownerId: next.userId } });
+    }
   }
 
   /** Takes a conversation off the person's own list until somebody writes in it again. */
@@ -235,10 +297,17 @@ export class ConversationsService {
   }
 
   /** Part of storing a message. */
-  async touch(id: string, tx: Db): Promise<void> {
-    await tx.directConversation.update({ where: { id }, data: { lastMessageAt: new Date() } });
+  async touch(id: string, authorId: string, tx: Db): Promise<void> {
+    const now = new Date();
+    await tx.directConversation.update({ where: { id }, data: { lastMessageAt: now } });
     await tx.directConversationMember.updateMany({
-      where: { conversationId: id, hiddenAt: { not: null } },
+      where: { conversationId: id, userId: authorId, wroteAt: null },
+      data: { wroteAt: now },
+    });
+    // Whoever blocked the author keeps their list as it is.
+    const deaf = await this.policy.blockersOf(authorId, tx);
+    await tx.directConversationMember.updateMany({
+      where: { conversationId: id, hiddenAt: { not: null }, userId: { notIn: deaf } },
       data: { hiddenAt: null },
     });
   }
@@ -278,15 +347,16 @@ export class ConversationsService {
       throw unreachable();
     }
     const all = [...newIds, ...present];
-    const blocks = await tx.blockedUser.count({
-      where: {
-        OR: [
-          { blockerId: { in: newIds }, blockedId: { in: all } },
-          { blockedId: { in: newIds }, blockerId: { in: all } },
-        ],
-      },
+    if (await this.policy.anyBlock(newIds, all, tx)) throw unreachable();
+  }
+
+  /** Tells these people that something about the conversation of two changed, if there is one. */
+  async announceDirect(userIds: [string, ...string[]], otherId: string): Promise<void> {
+    const direct = await this.prisma.directConversation.findUnique({
+      where: { directKey: directKey(userIds[0], otherId) },
+      select: { id: true },
     });
-    if (blocks > 0) throw unreachable();
+    if (direct) this.announce(userIds, direct.id);
   }
 
   private announce(userIds: string[], conversationId: string): void {
@@ -314,22 +384,27 @@ export class ConversationsService {
           customStatus: open ? (user.profile?.customStatus ?? null) : null,
         };
       }),
-      canWrite: isOpen(userId, row, relations),
+      canWrite: this.isOpen(userId, row, relations),
       lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
     }));
   }
-}
 
-function isOpen(
-  userId: string,
-  { type, members }: StoredConversation,
-  relations: Map<string, Relationship>,
-): boolean {
-  if (type === 'GROUP') return true;
-  const other = members.find((member) => member.userId !== userId);
-  const relation = other && relations.get(other.userId);
-  return relation !== undefined && relation.active && !relation.blocked;
+  /**
+   * In a conversation of two, somebody can write if the other person takes messages from them,
+   * or has written there. So whoever was written to can always answer, until one blocks the other.
+   */
+  private isOpen(
+    userId: string,
+    { type, members }: StoredConversation,
+    relations: ReadonlyMap<string, Relationship>,
+  ): boolean {
+    if (type === 'GROUP') return true;
+    const other = members.find((member) => member.userId !== userId);
+    const relation = other && relations.get(other.userId);
+    if (!other || !relation?.active || relation.blocked) return false;
+    return other.wroteAt !== null || this.policy.allows(relation, 'directMessagesFrom');
+  }
 }
 
 /** False also for an ID that nobody has. */

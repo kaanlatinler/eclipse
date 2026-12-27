@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode, type SelfUser, type updateProfileSchema } from '@eclipse/shared';
 import type { z } from 'zod';
+import { ConversationsService } from '../conversations/conversations.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
@@ -11,7 +12,10 @@ const PROFILE = { displayName: true, bio: true, accentColor: true, customStatus:
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly conversations: ConversationsService,
+  ) {}
 
   async getSelf(userId: string, db: Prisma.TransactionClient = this.prisma): Promise<SelfUser> {
     const user = await db.user.findUniqueOrThrow({
@@ -45,19 +49,20 @@ export class UsersService {
   }
 
   /**
-   * Everything else that touches members locks the server first and then the person. Erasing
+   * Everything else that touches members locks the server or group first and then the person. Erasing
    * follows the same order, so it cannot deadlock with a kick or a ban.
    */
-  async lockServersOf(userId: string, tx: Prisma.TransactionClient): Promise<void> {
+  async lockPlacesOf(userId: string, tx: Prisma.TransactionClient): Promise<void> {
     await tx.$queryRaw`
       SELECT 1 FROM "servers"
       WHERE "id" IN (SELECT "serverId" FROM "server_members" WHERE "userId" = ${userId}::uuid)
       ORDER BY "id" FOR UPDATE`;
+    await this.conversations.lockGroupsOf(userId, tx);
   }
 
   /**
    * Erases a person and keeps a nameless row for the messages they wrote.
-   * The caller holds the locks of `lockServersOf` and then the one on the user's row.
+   * The caller holds the locks of `lockPlacesOf` and then the one on the user's row.
    */
   async erase(userId: string, tx: Prisma.TransactionClient): Promise<void> {
     if ((await tx.server.count({ where: { ownerId: userId } })) > 0) {
@@ -79,17 +84,7 @@ export class UsersService {
     await tx.notification.deleteMany({ where: either('userId', 'actorId') });
     await tx.notificationSetting.deleteMany({ where: { userId } });
     await tx.channelReadState.deleteMany({ where: { userId } });
-    // Groups go on without them, and with another owner. Conversations of two stay readable.
-    await tx.directConversationMember.updateMany({
-      where: { userId, leftAt: null, conversation: { type: 'GROUP' } },
-      data: { leftAt: new Date() },
-    });
-    await tx.$executeRaw`
-      UPDATE "direct_conversations" AS c SET "ownerId" = (
-        SELECT m."userId" FROM "direct_conversation_members" AS m
-        WHERE m."conversationId" = c."id" AND m."leftAt" IS NULL
-        ORDER BY m."joinedAt", m."userId" LIMIT 1
-      ) WHERE c."ownerId" = ${userId}::uuid`;
+    await this.conversations.leaveAll(userId, tx);
     await tx.userProfile.update({
       where: { userId },
       data: {

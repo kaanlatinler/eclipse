@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  NotFoundException,
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from '@nestjs/common';
@@ -22,8 +23,11 @@ import type {
 import { PermissionService } from '../permissions/permission.service.js';
 import { PlacesService } from '../places/places.service.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
+import { SocialPolicy } from '../social/social-policy.service.js';
+import { ThrottleService } from '../throttle/throttle.service.js';
 import { PERSON, presentPerson } from '../users/present-person.js';
 
+const CHANGE = { name: 'notification-setting', burst: 20, everyMs: 2_000 };
 const PAGE = 30;
 const MAX_COUNTED = 100;
 const EXCERPT_LENGTH = 200;
@@ -53,6 +57,7 @@ const parts = {
   message: { select: { id: true, content: true } },
   invitation: true,
 } satisfies Prisma.NotificationInclude;
+type Row = Prisma.NotificationGetPayload<{ include: typeof parts }>;
 
 /**
  * What somebody should know about even if they were not looking. A notification only points to
@@ -68,6 +73,8 @@ export class NotificationsService implements OnApplicationBootstrap, OnModuleDes
     private readonly prisma: PrismaService,
     private readonly permissions: PermissionService,
     private readonly places: PlacesService,
+    private readonly policy: SocialPolicy,
+    private readonly throttle: ThrottleService,
     private readonly realtime: RealtimePublisher,
   ) {}
 
@@ -100,9 +107,15 @@ export class NotificationsService implements OnApplicationBootstrap, OnModuleDes
   }
 
   async announce(created: { id: string; userId: string }[]): Promise<void> {
-    for (const { id, userId } of created) {
-      const [notification] = await this.read(userId, { id }, 1);
-      if (notification) this.realtime.toUsers([userId], 'notification:created', notification);
+    if (created.length === 0) return;
+    // Whoever made them has just checked that these people can see what they are about.
+    const rows = await this.prisma.notification.findMany({
+      where: { id: { in: created.map(({ id }) => id) } },
+      include: parts,
+    });
+    for (const row of rows) {
+      const notification = present(row);
+      if (notification) this.realtime.toUsers([row.userId], 'notification:created', notification);
     }
   }
 
@@ -148,8 +161,12 @@ export class NotificationsService implements OnApplicationBootstrap, OnModuleDes
     userId: string,
     { kind, targetId, level }: z.output<typeof changeNotificationSettingSchema>,
   ): Promise<void> {
+    await this.throttle.pace(CHANGE, userId);
     if (kind === 'SERVER') await this.permissions.forServer(userId, targetId);
-    else await this.places.find(userId, targetId);
+    else {
+      const { serverId } = await this.places.find(userId, targetId);
+      if ((kind === 'CHANNEL') !== (serverId !== null)) throw new NotFoundException();
+    }
     const target = { userId, [COLUMN[kind]]: targetId };
     await this.prisma.$transaction(async (tx) => {
       await tx.notificationSetting.deleteMany({ where: target });
@@ -185,41 +202,52 @@ export class NotificationsService implements OnApplicationBootstrap, OnModuleDes
   private async visible(userId: string): Promise<Prisma.NotificationWhereInput> {
     const servers = await this.permissions.forEveryServer(userId);
     const channelIds = servers.flatMap(({ channels }) => channels.map(({ channel }) => channel.id));
-    return { OR: [{ channelId: null }, { channelId: { in: channelIds } }] };
+    return {
+      OR: [{ channelId: null }, { channelId: { in: channelIds } }],
+      // One may have been made in the same moment as the block.
+      actorId: { notIn: await this.policy.blockedBy(userId) },
+    };
   }
 
   private async read(
     userId: string,
     where: Prisma.NotificationWhereInput,
     take: number,
-    visible?: Prisma.NotificationWhereInput,
+    visible: Prisma.NotificationWhereInput,
   ): Promise<Notification[]> {
     const rows = await this.prisma.notification.findMany({
-      where: { AND: [{ userId }, where, visible ?? (await this.visible(userId))] },
+      where: { AND: [{ userId }, where, visible] },
       include: parts,
       orderBy: { id: 'desc' },
       take,
     });
-    return rows.flatMap(({ actor, server, channel, message, invitation, ...row }) => {
-      if (!actor) return [];
-      return [
-        {
-          id: row.id,
-          type: row.type as Notification['type'],
-          actor: presentPerson(actor),
-          server,
-          channel,
-          message: message && {
-            id: message.id,
-            excerpt: message.content.slice(0, EXCERPT_LENGTH).replace(/[\ud800-\udbff]$/, ''),
-          },
-          invitationCode: invitation && isUsable(invitation) ? invitation.code : null,
-          read: row.readAt !== null,
-          createdAt: row.createdAt.toISOString(),
-        },
-      ];
-    });
+    return rows.flatMap((row) => present(row) ?? []);
   }
+}
+
+function present({
+  actor,
+  server,
+  channel,
+  message,
+  invitation,
+  ...row
+}: Row): Notification | null {
+  if (!actor) return null;
+  return {
+    id: row.id,
+    type: row.type as Notification['type'],
+    actor: presentPerson(actor),
+    server,
+    channel,
+    message: message && {
+      id: message.id,
+      excerpt: message.content.slice(0, EXCERPT_LENGTH).replace(/[\ud800-\udbff]$/, ''),
+    },
+    invitationCode: invitation && isUsable(invitation) ? invitation.code : null,
+    read: row.readAt !== null,
+    createdAt: row.createdAt.toISOString(),
+  };
 }
 
 function presentSetting(row: StoredSetting): NotificationSetting {

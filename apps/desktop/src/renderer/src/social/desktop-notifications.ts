@@ -2,7 +2,7 @@ import { levelFor, type Notification, type ServerEventData } from '@eclipse/shar
 import { type Destination, go } from '../lib/navigation.js';
 import { queryClient } from '../lib/query-client.js';
 import { describe, follow } from './notifications-page.js';
-import { friendsQuery, levelsQuery, settingsQuery } from './queries.js';
+import { friendsQuery, isBlocked, levelsQuery, settingsQuery } from './queries.js';
 
 const POINTS_TO_MESSAGE = new Set<Notification['type']>(['MENTION', 'REPLY']);
 
@@ -44,9 +44,8 @@ function show(title: string, text: string | null, onClick: () => void): void {
 export function notifyOfMessage(message: ServerEventData<'message:created'>, selfId: string): void {
   const { author, serverId, placeId, content } = message;
   const levels = queryClient.getQueryData(levelsQuery.queryKey);
-  const people = queryClient.getQueryData(friendsQuery.queryKey);
   // Not before it is known what the person wants.
-  if (!levels || !people || people.blocked.some(({ id }) => id === author.id)) return;
+  if (!levels || !queryClient.getQueryData(friendsQuery.queryKey) || isBlocked(author.id)) return;
   const level = levelFor(levels, message);
   if (level === 'NONE') return;
   let at: Destination = { to: 'conversation', id: placeId };

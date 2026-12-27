@@ -7,6 +7,7 @@ import {
   type invitationPreviewSchema,
 } from '@eclipse/shared';
 import type { z } from 'zod';
+import { lockUser } from '../auth/lock-user.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Invitation as StoredInvitation, Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
@@ -150,19 +151,23 @@ export class InvitationsService {
     await this.throttle.pace(SEND, userId);
     const { id: invitationId, serverId } = await this.findUsable(userId, code, this.prisma);
     await this.permissions.forServer(userId, serverId);
-    const relations = await this.policy.between(userId, [targetId]);
     const target = { serverId_userId: { serverId, userId: targetId } };
-    if (
-      !this.policy.allows(relations.get(targetId), 'directMessagesFrom') ||
-      (await this.prisma.serverBan.findUnique({ where: target }))
-    ) {
-      throw new ApiError(HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN, 'This person can’t be invited');
-    }
-    if (await this.prisma.serverMember.findUnique({ where: target })) return;
-    const entry = { type: 'SERVER_INVITATION', userId: targetId, actorId: userId } as const;
+    const unreachable = () =>
+      new ApiError(HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN, 'This person can’t be invited');
+    if (!(await this.prisma.user.findUnique({ where: { id: targetId } }))) throw unreachable();
     const created = await this.prisma.$transaction(async (tx) => {
-      const waiting = await tx.notification.findFirst({ where: { ...entry, invitationId } });
-      if (waiting) return [];
+      // Against a block or the same invitation at the same moment.
+      await lockUser(targetId, tx);
+      const relations = await this.policy.between(userId, [targetId], tx);
+      if (
+        !this.policy.allows(relations.get(targetId), 'directMessagesFrom') ||
+        (await tx.serverBan.findUnique({ where: target }))
+      ) {
+        throw unreachable();
+      }
+      if (await tx.serverMember.findUnique({ where: target })) return [];
+      const entry = { type: 'SERVER_INVITATION', userId: targetId, actorId: userId } as const;
+      if (await tx.notification.findFirst({ where: { ...entry, invitationId } })) return [];
       return this.notifications.create([{ ...entry, serverId, invitationId }], tx);
     });
     await this.notifications.announce(created);

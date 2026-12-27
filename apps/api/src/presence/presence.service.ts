@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Presence, Settings } from '@eclipse/shared';
 import { PrismaService } from '../database/prisma.service.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { RedisService } from '../redis/redis.service.js';
 import { type Relationship, SocialPolicy } from '../social/social-policy.service.js';
@@ -98,41 +99,37 @@ export class PresenceService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** How somebody appears to those who may see it. */
-  async own(userId: string): Promise<Presence> {
-    const { chosenPresence } = await this.policy.settingsOf(userId);
+  async own(userId: string, db?: Prisma.TransactionClient): Promise<Presence> {
+    const { chosenPresence } = await this.policy.settingsOf(userId, db);
     const states = await this.states([userId]);
     return combine(states.get(userId) ?? 'OFFLINE', chosenPresence);
   }
 
-  /** Tells friends and conversation partners, if there is something new to tell. */
+  /**
+   * Tells friends and conversation partners, if there is something new to tell. One at a time for
+   * each person: otherwise what was true a moment ago could go out last.
+   */
   async announce(userId: string): Promise<void> {
-    const presence = await this.own(userId);
-    const before = await this.redis.client.set(shown(userId), presence, 'EX', 24 * 60 * 60, 'GET');
-    if ((before ?? 'OFFLINE') === presence) return;
-    const own = await this.policy.settingsOf(userId);
-    const relationships = await this.policy.between(userId, await this.contactsOf(userId));
-    const watchers = [...relationships]
-      .filter(([, relation]) => this.policy.allowsBack(relation, 'presenceVisibleTo', own))
-      .map(([id]) => id);
-    this.realtime.toUsers([userId, ...watchers], 'presence:changed', { userId, presence });
-  }
-
-  /** The people whose lists somebody is in. */
-  async contactsOf(userId: string): Promise<Set<string>> {
-    const [friends, partners] = await Promise.all([
-      this.policy.friendIds(userId),
-      this.prisma.directConversationMember.findMany({
-        where: {
-          leftAt: null,
-          conversation: { members: { some: { userId, leftAt: null } } },
-        },
-        select: { userId: true },
-        distinct: ['userId'],
-      }),
-    ]);
-    const all = new Set([...friends, ...partners.map((partner) => partner.userId)]);
-    all.delete(userId);
-    return all;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 3))`;
+      // Everything on this one connection. Waiting for a second one could wait forever.
+      const presence = await this.own(userId, tx);
+      const before = await this.redis.client.set(
+        shown(userId),
+        presence,
+        'EX',
+        24 * 60 * 60,
+        'GET',
+      );
+      if ((before ?? 'OFFLINE') === presence) return;
+      const own = await this.policy.settingsOf(userId, tx);
+      const contacts = await this.policy.contactsOf(userId, tx);
+      const relationships = await this.policy.between(userId, contacts, tx);
+      const watchers = [...relationships]
+        .filter(([, relation]) => this.policy.allowsBack(relation, 'presenceVisibleTo', own))
+        .map(([id]) => id);
+      this.realtime.toUsers([userId, ...watchers], 'presence:changed', { userId, presence });
+    });
   }
 
   private async beat(entries: [string, { userId: string; idle: boolean }][]): Promise<void> {

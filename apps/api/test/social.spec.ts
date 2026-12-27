@@ -201,7 +201,11 @@ describe('social', () => {
     await noa.send('put', `/conversations/${waiting.id}/members/${idOf(mira)}`).expect(403);
     // They still share a server, but a mention does not get through.
     const mention = await say(kaan, room.id, `@${mira.username} @${owner.username}`);
-    expect(mention.mentions).toMatchObject([{ id: idOf(owner) }]);
+    // Whoever writes it does not learn that. It reads like any other mention.
+    expect(new Set(mention.mentions.map((person) => person.id))).toEqual(
+      new Set([idOf(owner), idOf(mira)]),
+    );
+    expect(await unread(mira)).toEqual([]);
     const answer = await say(mira, room.id, 'something');
     await say(kaan, room.id, 'an answer', { replyToId: answer.id });
     expect((await notifications(mira)).items.map(({ actor }) => actor.id)).not.toContain(
@@ -211,12 +215,46 @@ describe('social', () => {
     const seen = await look(kaan, mira);
     expect(seen).toMatchObject({ relation: 'NONE', canMessage: false, presence: 'OFFLINE' });
 
+    const found = await kaan.send('get', `/users/search?q=${mira.username}`).expect(200);
+    expect((found.body as { people: unknown[] }).people).toHaveLength(1);
+
     // Both can still read what they had, and delete their own.
     await kaan.send('get', `/places/${id}/messages`).expect(200);
     await kaan.send('delete', `/messages/${own.id}`).expect(204);
     await mira.send('delete', `/blocks/${idOf(kaan)}`).expect(204);
     await say(kaan, id, 'hello again');
     expect((await friends(kaan)).friends).toHaveLength(1);
+  });
+
+  it('a block is told to nobody, unless they lose something they had', async () => {
+    const [kaan, mira] = [await join(), await join()];
+    const listener = await listen(kaan);
+    await block(mira, kaan);
+    await mira.send('delete', `/blocks/${idOf(kaan)}`).expect(204);
+    // An event that comes for sure, after any that the block could have caused.
+    await set(kaan, { notificationSounds: false });
+    await listener.next('settings:changed');
+    expect(listener.news).toEqual([]);
+
+    // Somebody who hides cannot be found out by blocking them.
+    await set(mira, { profileVisibleTo: 'NOBODY' });
+    await kaan.send('put', `/blocks/${idOf(mira)}`).expect(404);
+    await kaan.send('put', `/blocks/${randomUUID()}`).expect(404);
+  });
+
+  it('somebody blocked cannot call for attention in a group both are in', async () => {
+    const [kaan, mira, noa] = [await join(), await join(), await join()];
+    await befriend(noa, kaan);
+    await befriend(noa, mira);
+    const { id } = await opened(group(noa, kaan, mira));
+    await block(mira, kaan);
+    await mira.send('post', `/conversations/${id}/hide`).expect(204);
+    await say(kaan, id, 'can you see me');
+    expect(await unread(mira)).toEqual([]);
+    expect(await conversations(mira)).toEqual([]);
+    await say(noa, id, 'I can');
+    expect(await unread(mira)).toMatchObject([{ placeId: id, mentions: 1 }]);
+    expect(await conversations(mira)).toHaveLength(1);
   });
 
   describe('profiles and presence', () => {
@@ -282,6 +320,28 @@ describe('social', () => {
       );
     }, 20_000);
 
+    it('ends with the truth when everything changes at once', async () => {
+      const [kaan, mira] = [await join(), await join()];
+      await befriend(kaan, mira);
+      const watching = await listen(mira);
+      await listen(kaan, app);
+      for (let round = 0; round < 5; round++) {
+        await Promise.all([
+          set(kaan, { chosenPresence: 'DND' }),
+          listen(kaan, app),
+          listen(kaan, other),
+        ]);
+        await Promise.all([set(kaan, { chosenPresence: 'INVISIBLE' }), listen(kaan, other)]);
+        await until(
+          () =>
+            watching
+              .all('presence:changed')
+              .filter(({ userId }) => userId === idOf(kaan))
+              .at(-1)?.presence === 'OFFLINE',
+        );
+      }
+    }, 20_000);
+
     it('finds people somebody already has something to do with', async () => {
       const [kaan, mira, stranger] = [await join(), await join(), await join()];
       const find = async (q: string) =>
@@ -295,7 +355,7 @@ describe('social', () => {
       expect(await find(stranger.username)).toEqual([]);
       expect(await find('%')).toEqual([]);
       expect(await find(`' OR 1=1 --`)).toEqual([]);
-      await block(mira, kaan);
+      await block(kaan, mira);
       expect(await find(mira.username)).toEqual([]);
     });
   });
@@ -361,7 +421,13 @@ describe('social', () => {
 
     it('follow the privacy of the other person, who can always answer', async () => {
       const [kaan, mira] = [await join(), await join()];
+      // Opened in advance, for the day when it would no longer be allowed.
+      const early = await join();
+      await set(kaan, { directMessagesFrom: 'EVERYONE' });
+      const waiting = await opened(direct(early, kaan));
       await set(kaan, { directMessagesFrom: 'NOBODY' });
+      await send(early, waiting.id, 'surprise').expect(403);
+      expect((await look(early, kaan)).canMessage).toBe(false);
       await set(mira, { directMessagesFrom: 'EVERYONE' });
       await direct(mira, kaan).expect(403);
       const { id } = await opened(direct(kaan, mira));
@@ -407,6 +473,7 @@ describe('social', () => {
       expect((await conversations(mira))[0]).toMatchObject({ name: 'Moon', type: 'GROUP' });
 
       await owner.send('delete', `${members}/${idOf(kaan)}`).expect(204);
+      await mira.send('put', `${members}/${idOf(kaan)}`).expect(403);
       await until(() => listener.all('conversation:changed').length > 0);
       await say(owner, id, 'without Kaan');
       await kaan.send('get', `/places/${id}/messages`).expect(404);
@@ -429,7 +496,14 @@ describe('social', () => {
       const { id } = await opened(group(kaan, mira));
       const pair = await opened(direct(kaan, mira));
       await say(kaan, pair.id, 'bye');
+      // Alone in a group: it goes along, with everything in it.
+      const alone = await opened(group(kaan, mira));
+      await mira.send('delete', `/conversations/${alone.id}/members/${idOf(mira)}`).expect(204);
+      const last = await say(kaan, alone.id, 'only me');
+      const listener = await listen(mira);
       await kaan.send('post', '/auth/delete-account', { currentPassword: PASSWORD }).expect(204);
+      await listener.next('friends:changed');
+      expect(await prisma.message.findUnique({ where: { id: last.id } })).toBeNull();
       const left = await conversations(mira);
       expect(left.find((entry) => entry.id === id)).toMatchObject({
         ownerId: idOf(mira),
@@ -493,6 +567,13 @@ describe('social', () => {
       await kaan
         .send('put', '/notification-settings', { kind: 'CHANNEL', targetId: room.id, level: 'ALL' })
         .expect(404);
+      await owner
+        .send('put', '/notification-settings', {
+          kind: 'CONVERSATION',
+          targetId: room.id,
+          level: 'ALL',
+        })
+        .expect(404);
     });
 
     it('carry an invitation to somebody who takes messages from the sender', async () => {
@@ -504,8 +585,7 @@ describe('social', () => {
         who.send('post', `/invitations/${code}/send`, { userId: idOf(whom) });
       await deliver(owner, stranger).expect(403);
       await deliver(stranger, kaan).expect(404);
-      await deliver(owner, kaan).expect(204);
-      await deliver(owner, kaan).expect(204);
+      await Promise.all([deliver(owner, kaan).expect(204), deliver(owner, kaan).expect(204)]);
       const invitations = async () =>
         (await notifications(kaan)).items.filter(({ type }) => type === 'SERVER_INVITATION');
       expect(await invitations()).toMatchObject([{ invitationCode: code }]);
@@ -515,6 +595,12 @@ describe('social', () => {
       const [invitation] = (listed.body as { invitations: { id: string }[] }).invitations;
       await owner.send('delete', `${path}/invitations/${invitation?.id}`).expect(204);
       expect(await invitations()).toMatchObject([{ invitationCode: null }]);
+      // As if it had been made in the same moment as the block.
+      await block(kaan, owner);
+      await prisma.notification.create({
+        data: { type: 'SERVER_INVITATION', userId: idOf(kaan), actorId: idOf(owner) },
+      });
+      expect(await notifications(kaan)).toMatchObject({ items: [], unread: 0 });
       expect(codeOf(await deliver(owner, kaan).expect(404))).toBe('INVITATION_INVALID');
     });
   });
