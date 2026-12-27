@@ -52,6 +52,10 @@ get https://api.eclipse.test/health/ready
 get https://livekit.eclipse.test/
 [[ $(get --output /dev/null --write-out '%{redirect_url}' http://api.eclipse.test/x) == https://* ]]
 register before
+for path in v1/media/webhook v1/media/webhook/ v1/Media/webhook; do
+  [[ $(curl -s --cacert "$work/ca.pem" -X POST -o /dev/null -w '%{http_code}' \
+    "https://api.eclipse.test/$path") == 404 ]]
+done
 
 step 'Nothing but the proxy and LiveKit answers from outside'
 address=$(hostname -I | cut -d' ' -f1)
@@ -70,7 +74,11 @@ backup=$(find "$work/backups" -name '*.dump')
 step 'Going back to the backup'
 register after
 [[ $(people) == 2 ]]
-echo restore | production restore "$backup"
+production compose exec -T postgres psql -U eclipse -qc "UPDATE users SET status = 'SUSPENDED'"
+echo restore | production restore "$backup" | tee "$work/restore.log"
+# Somebody suspended since then is named, and somebody new is not.
+grep -qx '  before' "$work/restore.log"
+if grep -qx '  after' "$work/restore.log"; then false; fi
 [[ $(people) == 1 ]]
 get https://api.eclipse.test/health/ready
 

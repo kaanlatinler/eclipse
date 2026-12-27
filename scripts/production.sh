@@ -95,12 +95,15 @@ certificate_id() {
 }
 
 deploy() {
+  local migrated
   mkdir -p "$(setting DOWNLOADS_DIR)"
   # Nginx reads it as somebody else.
   chmod 755 "$(setting DOWNLOADS_DIR)"
   compose build api
   compose up --detach --wait postgres redis
-  if [[ -n $(sql eclipse "SELECT to_regclass('_prisma_migrations')") ]]; then backup; fi
+  # On a line of its own: if the question fails, everything ends here, before a migration.
+  migrated=$(sql eclipse "SELECT to_regclass('_prisma_migrations')")
+  if [[ -n $migrated ]]; then backup; fi
   compose run --rm migrate
   compose up --detach --wait
   # Nginx does not notice by itself that its settings changed.
@@ -118,8 +121,8 @@ backup() {
   mkdir -p "$folder"
   file="$folder/eclipse-$(date -u +%Y%m%dT%H%M%SZ).dump"
   compose exec -T postgres pg_dump -U eclipse --format custom eclipse >"$file.part"
-  # Only a whole file has a table of contents that can be read.
-  compose exec -T postgres pg_restore --list <"$file.part" >/dev/null
+  # Reads all of it, so a file that ends too early is noticed.
+  compose exec -T postgres pg_restore --file=/dev/null <"$file.part"
   mv "$file.part" "$file"
   # Older ones go only after a new one is there.
   find "$folder" -maxdepth 1 -name 'eclipse-*.dump*' -mtime "+$days" -delete
@@ -148,15 +151,23 @@ verify_backup() {
      UNION ALL SELECT 'newest message:', to_char(max(\"createdAt\") AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"') FROM messages"
 }
 
+# One line for each: id, name, and a value that changes with password, state and role.
+accounts() {
+  sql "$1" "SELECT concat_ws(' ', id, username,
+    md5(concat_ws('/', \"passwordHash\", status, \"platformRole\"))) FROM users"
+}
+
 restore() {
-  local file=${1:-} old answer
+  local file=${1:-} old answer work
   [[ -f $file ]] || fail 'Which file? scripts/production.sh restore <file>'
   compose up --detach --wait postgres redis
-  compose exec -T postgres pg_restore --list <"$file" >/dev/null
-  read -rp "Everything since $(basename "$file") will be gone. Type 'restore' to go on: " answer
+  compose exec -T postgres pg_restore --file=/dev/null <"$file"
+  echo "Everything since $(basename "$file") will be gone, also what protects people: new"
+  echo 'passwords, suspensions, bans, blocks and deleted accounts. docs/DEPLOYMENT.md says what to do.'
+  read -rp "Type 'restore' to go on: " answer
   [[ $answer == restore ]] || fail 'Nothing changed.'
   old="eclipse_before_$(date -u +%Y%m%dt%H%M%S)"
-  sql postgres 'DROP DATABASE IF EXISTS eclipse_restore'
+  sql postgres 'DROP DATABASE IF EXISTS eclipse_restore' 2>/dev/null
   sql postgres 'CREATE DATABASE eclipse_restore'
   # The running database is not touched until the backup is in completely.
   compose exec -T postgres pg_restore -U eclipse -d eclipse_restore --exit-on-error <"$file"
@@ -166,11 +177,20 @@ restore() {
   compose stop api
   sql postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'eclipse'" \
     >/dev/null
-  sql postgres "ALTER DATABASE eclipse RENAME TO $old"
-  sql postgres 'ALTER DATABASE eclipse_restore RENAME TO eclipse'
+  echo "The database from before becomes $old."
+  # Both or none: psql sends them as one transaction.
+  sql postgres "ALTER DATABASE eclipse RENAME TO $old; ALTER DATABASE eclipse_restore RENAME TO eclipse"
   compose run --rm migrate
   compose up --detach --wait
   echo "Restored. Everybody has to sign in again."
+  work=$(mktemp -d)
+  accounts "$old" >"$work/before"
+  accounts eclipse >"$work/now"
+  echo 'Accounts whose password, state or role is an old one again, or that were deleted since:'
+  # The first file is remembered by account. Whoever is in it with the same value is left out.
+  awk 'NR == FNR { before[$1] = $3; next } before[$1] != $3 { print "  " $2 }' \
+    "$work/before" "$work/now"
+  rm -r "$work"
   echo "The database from before is still there as $old. When nobody needs it:"
   echo "  scripts/production.sh compose exec postgres dropdb -U eclipse $old"
 }

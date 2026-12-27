@@ -94,10 +94,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node -p "require('./apps/desktop/package.json').version")
+          if gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' |
+            grep -qx "v$version"; then
+            echo "::error::$version exists already. Raise the version in apps/desktop/package.json"
+            exit 1
+          fi
           gh run download "$GITHUB_RUN_ID" --dir parts
           mkdir files && mv parts/*/* files/ && cd files
           sha256sum -- * > /tmp/SHA256SUMS && mv /tmp/SHA256SUMS .
           cat SHA256SUMS
-          # Fails if this version exists already. Raise it in apps/desktop/package.json then.
           gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Eclipse $version" \
             --generate-notes -- *

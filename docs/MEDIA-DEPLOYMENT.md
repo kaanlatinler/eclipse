@@ -23,7 +23,7 @@ The clocks of the API and LiveKit have to agree to within a few seconds, so run 
 | 30000 to 40000 UDP | TURN reaching the media ports. From LiveKit to itself | Nobody |
 | 7880, 5349, 6789 TCP | LiveKit behind nginx, and its metrics | Nobody |
 
-LiveKit listens on every address for 5349 and 6789, so close them in the firewall.
+LiveKit listens on every address for 5349, so close it in the firewall.
 
 ## Settings
 

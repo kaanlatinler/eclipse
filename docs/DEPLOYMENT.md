@@ -23,7 +23,7 @@ UDP, 7881 TCP ──────────────────────
 - Private, without any public access. Clients get signed URLs that last minutes.
 - A key of its own that may read, write, delete and list in this bucket and do nothing else.
 - CORS: allow `PUT` from the origin `app://eclipse` with the header `Content-Type`. If the provider refuses that origin, allow `*`. It gives nothing away, because every request needs a signature.
-- Turn on versioning, and delete old versions after 14 days. That is the backup of the files. Keep it as long as `BACKUP_DAYS`, so that a restored database finds its files.
+- Turn on versioning, and delete old versions after 14 days. That is the backup of the files. Keep it as long as `BACKUP_DAYS`.
 
 ### The firewall
 
@@ -34,7 +34,7 @@ UDP, 7881 TCP ──────────────────────
 | 22 TCP | You |
 | Everything else | Nobody |
 
-It matters: LiveKit listens on every address for 5349, 6789 and 30000 to 40000 as well. The API and Redis listen on 127.0.0.1 only, PostgreSQL only inside Docker.
+It matters: LiveKit listens on every address for 5349 and 30000 to 40000 as well. The API and Redis listen on 127.0.0.1 only, PostgreSQL only inside Docker.
 
 ## The first start
 
@@ -76,7 +76,7 @@ To go back, check out the version from before and deploy it. Migrations are not 
 
 ## Backups
 
-`backup` writes the whole database to `BACKUP_DIR`, checks that the file is complete, and deletes files older than `BACKUP_DAYS`. Redis holds nothing that has to survive.
+`backup` writes the whole database to `BACKUP_DIR`, reads the file once to see that it is complete, and deletes files older than `BACKUP_DAYS`. Redis holds nothing that has to survive.
 
 **A backup on the same disk is lost with it.** Copy the folder to another place every day, encrypted, because it holds messages and email addresses. With [restic](https://restic.net), for example: `restic backup /var/backups/eclipse`. Somebody who deletes their account is in the backups until those are deleted.
 
@@ -88,6 +88,12 @@ To go back, check out the version from before and deploy it. Migrations are not 
 2. The API stops, the two change places, migrations run, and the API starts.
 3. Everybody has to sign in again. Otherwise a session that somebody ended because it was stolen would be back.
 4. The database from before stays, under another name. The script says how to delete it.
+
+What people and moderators did since the backup is gone, and some of it protected somebody. Before you tell people that it works again:
+
+- The script names the accounts whose password, state or role is an old one again, and those that had been deleted. Suspend again who was suspended, and delete again who had gone. Have the others set a new password: the old one may be the stolen one.
+- Bans, blocks, roles and invitations are as they were. The database from before still has the newer ones.
+- Messages may point to files that were deleted since. They are still in the bucket behind a delete marker, until the old versions expire. Remove the markers that are newer than the backup.
 
 On a new host: install Docker, clone the repository, bring `.env.production` and the backup, point the names to it, then `certificate`, `deploy` and `restore`. To rehearse that while the old host runs, use a different bucket and mail account.
 

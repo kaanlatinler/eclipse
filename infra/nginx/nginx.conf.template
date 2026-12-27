@@ -92,12 +92,12 @@ http {
       proxy_read_timeout 2m;
       proxy_buffering off;
     }
-    location /health/ {
+    location ~* ^/health/ {
       limit_req zone=health burst=10 nodelay;
       proxy_pass http://127.0.0.1:4000;
     }
     # LiveKit calls this from the host itself.
-    location = /v1/media/webhook {
+    location ~* ^/v1/media/webhook {
       return 404;
     }
     # Installers, and the files that tell the app about a new version.
@@ -114,6 +114,8 @@ http {
     http2 on;
     server_name ${LIVEKIT_DOMAIN};
     add_header Strict-Transport-Security "max-age=31536000" always;
+    # Lesser errors repeat the whole request, and the token is in it.
+    error_log /dev/stderr crit;
     location / {
       proxy_pass http://127.0.0.1:7880;
       proxy_read_timeout 1h;
