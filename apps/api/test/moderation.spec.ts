@@ -16,6 +16,7 @@ import {
 } from '@eclipse/shared';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { ReportsService } from '../src/moderation/reports.service.js';
+import { RemovalService } from '../src/removal/removal.service.js';
 import { createTestApp } from './create-test-app.js';
 import { Listener } from './listener.js';
 import { idOf, mailTo, PASSWORD, Person, subjects } from './person.js';
@@ -105,7 +106,8 @@ describe('moderation', () => {
       const [hears, nothing] = [await listen(moderator), await listen(author)];
       await reportMessage(member, message, { details: 'Third time today' }).expect(204);
       expect(await hears.next('reports:changed')).toEqual({ serverId: id });
-      expect(nothing.news).toEqual([]);
+      // A last word about how the server was set up may still arrive.
+      expect(nothing.news.filter((name) => name !== 'server:changed')).toEqual([]);
 
       const answer = await moderator.send('get', `${path}/reports`).expect(200);
       expect(JSON.stringify(answer.body)).not.toContain(idOf(member));
@@ -169,6 +171,7 @@ describe('moderation', () => {
       await reportMessage(member, message).expect(204);
       await reportMessage(member, message, { to: 'PLATFORM' }).expect(204);
       await owner.send('delete', `/channels/${channel.id}`).expect(204);
+      await app.get(RemovalService).run();
       await app.get(ReportsService).forgetOld();
       const left = await prisma.report.findMany({ where: { reporterId: idOf(member) } });
       expect(left).toMatchObject([{ audience: 'PLATFORM', snapshot: 'Buy my coins' }]);
@@ -198,12 +201,12 @@ describe('moderation', () => {
         ])
         .expect(200);
       const message = await write(author, secret.id, 'Hidden');
+      const hears = await listen(moderator);
       await reportMessage(moderator, message).expect(404);
       await reportMessage(owner, message).expect(204);
-      const hears = await listen(moderator);
       expect(await reportsIn(moderator, path)).toEqual([]);
       expect(await reportsIn(owner, path)).toMatchObject([{ snapshot: 'Hidden' }]);
-      expect(hears.news).toEqual([]);
+      expect(hears.news).not.toContain('reports:changed');
       const { id } = await prisma.report.findFirstOrThrow({ where: { messageId: message.id } });
       const resolve = `${path}/reports/${id}/resolve`;
       await moderator.send('post', resolve, { status: 'RESOLVED' }).expect(404);
@@ -472,6 +475,45 @@ describe('moderation', () => {
       expect(hears.news).not.toContain('reports:changed');
     });
 
+    it('stay hidden from whoever owned the server, also in the audit log', async () => {
+      const { owner, member, author, moderator, message, id, path } = await scene();
+      const other = await joinAdmin();
+      await setAdmin(owner, 'ADMIN');
+      await report(member, { type: 'SERVER', targetId: id }).expect(204);
+      await reportMessage(member, message, { to: 'PLATFORM' }).expect(204);
+      const about = `userId=${idOf(author)}`;
+      const seen = async (who: Person) => [
+        ...(await platformReports(who, 'type=SERVER')),
+        ...(await platformReports(who, about)),
+      ];
+      const snapshots = (await seen(other)).map(({ reporter }) => reporter.id);
+      expect(snapshots.filter((reporter) => reporter === idOf(member))).toHaveLength(2);
+      const fromMember = async () =>
+        (await seen(owner)).filter(({ reporter }) => reporter.id === idOf(member));
+      const body = { userId: idOf(moderator), currentPassword: PASSWORD };
+      await owner.send('post', `${path}/transfer`, body).expect(204);
+      expect(await fromMember()).toEqual([]);
+
+      const [entry] = await platformReports(other, about);
+      await other.send('post', `/admin/reports/${entry?.id ?? ''}/remove-message`).expect(204);
+      const answer = { status: 'RESOLVED' };
+      await other.send('post', `/admin/reports/${entry?.id ?? ''}/resolve`, answer).expect(204);
+      const log = async (who: Person) =>
+        auditLogSchema
+          .parse((await who.send('get', `/admin/audit-log?userId=${idOf(other)}`).expect(200)).body)
+          .items.map(({ event }) => event)
+          .filter((event) => event.startsWith('admin.'));
+      expect(await log(other)).toEqual(['admin.report_resolved', 'admin.message_removed']);
+      expect(await log(owner)).toEqual([]);
+
+      // The platform's own way to delete it: nothing is left that names the server.
+      const deletion = { currentPassword: PASSWORD };
+      await moderator.send('post', `${path}/delete`, deletion).expect(204);
+      await app.get(RemovalService).run();
+      expect(await prisma.server.findUnique({ where: { id } })).toBeNull();
+      expect(await fromMember()).toEqual([]);
+    });
+
     it('close all reports about one person together', async () => {
       const { owner, member, author } = await scene();
       const admin = await joinAdmin();
@@ -662,7 +704,7 @@ describe('moderation', () => {
       );
       // What was reported is still there to be read.
       expect(await platformReports(admin, `userId=${message.author.id}`)).toMatchObject([
-        { snapshot: 'Buy my coins', server: null, messageId: null },
+        { snapshot: 'Buy my coins', server: null },
       ]);
     });
   });

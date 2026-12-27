@@ -1,6 +1,6 @@
 # Status
 
-**Current phase: 8, reports, moderation and administration. Testing, profiling and a review of the whole system come next.**
+**Current phase: 9, tests on every system, speed, and a security review of the whole. The production release comes next.**
 
 A feature is marked done only after a test has exercised it, not when its code exists.
 
@@ -14,9 +14,9 @@ A feature is marked done only after a test has exercised it, not when its code e
 | 5 | Friends, blocks, direct and group conversations, notifications | Done |
 | 6 | Voice, video, group calls, screen sharing, tested with several real clients | Done |
 | 7 | Complete desktop interface and native integration | Done |
-| 8 | Reports, moderation, administration | In review |
-| 9 | Full test suite, security review, profiling, platform checks | Next |
-| 10 | Production Compose, installers, updates, backup and restore drill | |
+| 8 | Reports, moderation, administration | Done |
+| 9 | Full test suite, security review, profiling, platform checks | In review |
+| 10 | Production Compose, installers, updates, backup and restore drill | Next |
 
 From phase 2 on, each phase ships its own screens, so the app is usable end to end throughout. Phase 7 completes and polishes them.
 
@@ -38,7 +38,7 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - The server flow with two people in two running apps, from invitation to ban.
 - Messages, over two API instances: who receives what, access taken away and given while connected, session end and token expiry of connections, a lost Redis, too many connections, repeated sending, paging, editing, deletion, reactions, pins, mentions, unread counts, search, flooding.
 - Files: type, size and quota limits, disguised content, an upload URL used twice, access through the message, cleanup. Link previews: private and special addresses, redirects, endless pages, pages made to be slow, silent name servers.
-- A conversation between two running apps: typing, answers, files, unread marks, history, search, a lost connection, a channel that is hidden while open.
+- A conversation between two running apps: typing, answers, files, unread marks, history, search, a lost connection, a channel that is hidden while open, and messages that arrive while the history or the marks are loading.
 - Friends, privacy and blocks: each way of contact in both directions, concurrent requests, equal answers for a block, a setting and nobody, and the ways around the rules that a separate review found. Presence over several devices and two API instances.
 - Conversations: every endpoint as an outsider, groups through joining, removal and a last person leaving, deleted accounts. Notifications: levels, reading, and that they go when the message or the access goes.
 - Three people in three running apps: requests, being away, direct and group messages, notifications of the operating system with and without text, an invitation, a block.
@@ -50,7 +50,10 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Reports, the moderation log and platform administration: every endpoint as an outsider, a member, a moderator without the channel and an ordinary person, what each side learns of the other's reports, reports about oneself, two people closing the same one, flooding, a suspended account's sessions, connections and sign-in, and that deleting a server or suspending takes the password.
 - Four people in four running apps: reporting a message to the moderators and past them, handling both, a notification of the deleted message, suspending somebody who is out at once, and deleting a server. The command that makes somebody an administrator.
 - Updating, by hand on Linux: an installed AppImage found the next version on a local server, loaded it, replaced itself and started again.
-- Not yet run on Windows or macOS. Installers for them are configured but not built. The deb is built but not installed anywhere.
+- Windows and macOS: all tests and building the installers run there in CI. Nobody has installed the app there by hand yet, and the installers are unsigned. The deb is built but not installed anywhere.
+
+- Under load, on one machine with 20,000 people and 2.3 million messages: every list and search, sending, 300 connections at once, and deleting a server with half a million messages. The numbers are in [ARCHITECTURE.md](ARCHITECTURE.md). In the app: scrolling through thousands of messages without growing or jumping.
+- One person asking for too much at once, searching too often, and an API instance that stops while it looks at a voice room.
 
 ## Known limitations
 

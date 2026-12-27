@@ -96,7 +96,7 @@ export class UsersService {
    * The caller holds the locks of `lockPlacesOf` and then the one on the user's row.
    */
   async erase(userId: string, tx: Prisma.TransactionClient): Promise<void> {
-    if ((await tx.server.count({ where: { ownerId: userId } })) > 0) {
+    if ((await tx.server.count({ where: { ownerId: userId, deletedAt: null } })) > 0) {
       throw new ApiError(
         HttpStatus.CONFLICT,
         ErrorCode.OWNS_SERVERS,

@@ -283,6 +283,48 @@ test('a channel somebody may no longer see is gone at once', async () => {
   await expect(ben.page.getByText('No message has these words.')).toBeVisible();
 });
 
+test('loses nothing that is said while the history or the marks are loading', async () => {
+  /** Lets the server answer, and holds the answer back until something else has happened. */
+  const hold = async (url: string) => {
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    let answered = false;
+    await ben.page.route(url, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const late = answered;
+      answered = true;
+      if (!late) await held;
+      return route.fulfill({ response });
+    });
+    return { release, answered: () => expect.poll(() => answered).toBe(true) };
+  };
+  await ada.list('Channels').getByRole('button', { name: 'general' }).click();
+
+  // The app begins with this channel.
+  const history = await hold('**/places/*/messages?*');
+  await ben.page.reload();
+  await history.answered();
+  // Connected, so what Ada says arrives before the answer does.
+  await ben.page.waitForTimeout(1_000);
+  await say(ada, 'said before the history');
+  await ben.page.waitForTimeout(500);
+  history.release();
+  await expect(row(ben, 'said before the history')).toBeVisible();
+
+  const marks = await hold('**/v1/unread');
+  await ben.page.reload();
+  await marks.answered();
+  await ben.button(/^Home/).click();
+  await ben.button(/^Friends/).click();
+  await ben.page.waitForTimeout(1_000);
+  await say(ada, 'said before the marks');
+  await ben.page.waitForTimeout(500);
+  marks.release();
+  await expect(ben.button('Umbra, unread')).toBeVisible();
+  await ben.page.unrouteAll({ behavior: 'wait' });
+});
+
 test('never sends what one person wrote as the next one who signs in', async () => {
   const waiting: (() => void)[] = [];
   let attempts = 0;

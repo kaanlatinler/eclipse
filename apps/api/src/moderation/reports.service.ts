@@ -54,7 +54,7 @@ const parts = {
 const adminParts = {
   ...parts,
   reporter: { select: PERSON },
-  targetServer: { select: { id: true, name: true } },
+  targetServer: { select: { id: true, name: true, deletedAt: true } },
   message: {
     select: {
       ...parts.message.select,
@@ -71,6 +71,7 @@ const concerned = {
   messageId: true,
   targetUserId: true,
   targetServerId: true,
+  targetOwnerId: true,
   targetServer: { select: { ownerId: true } },
   message: { select: { channelId: true } },
 } satisfies Prisma.ReportSelect;
@@ -145,10 +146,15 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       } else if (type === 'SERVER') {
         const { subject } = await this.permissions.forServer(userId, targetId, tx);
         if (subject.isOwner) throw invalid('This is your own server');
-        const { name, description } = await tx.server.findUniqueOrThrow({
+        const { name, description, ownerId } = await tx.server.findUniqueOrThrow({
           where: { id: targetId },
         });
-        about = { ...from, targetServerId: targetId, snapshot: lines(name, description) };
+        about = {
+          ...from,
+          targetServerId: targetId,
+          targetOwnerId: ownerId,
+          snapshot: lines(name, description),
+        };
       } else {
         const { authorId, serverId, channelId, text } = await this.messages.forReport(
           userId,
@@ -165,11 +171,18 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
             );
           }
         }
+        const server = serverId
+          ? await tx.server.findUniqueOrThrow({
+              where: { id: serverId },
+              select: { ownerId: true },
+            })
+          : null;
         about = {
           ...from,
           messageId: targetId,
           targetUserId: authorId,
           targetServerId: serverId,
+          targetOwnerId: server?.ownerId ?? null,
           snapshot: cut(text, 4000),
         };
       }
@@ -257,7 +270,10 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       ...present(row),
       type: row.targetType,
       reporter: presentPerson(row.reporter),
-      server: row.targetServer,
+      server:
+        row.targetServer && !row.targetServer.deletedAt
+          ? { id: row.targetServer.id, name: row.targetServer.name }
+          : null,
       attachments: row.message?.attachments.map(({ file }) => presentFile(file)) ?? [],
     }));
   }
@@ -277,7 +293,13 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       await this.close(report, adminId, answer, tx);
       const metadata = { reportId: id, status: answer.status };
       await this.audit.record(
-        { event: 'admin.report_resolved', userId: adminId, ip, metadata },
+        {
+          event: 'admin.report_resolved',
+          userId: adminId,
+          ip,
+          metadata,
+          hiddenFrom: concernedBy(report),
+        },
         tx,
       );
       return report;
@@ -300,6 +322,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
           userId: adminId,
           ip,
           metadata: { reportId: id, messageId },
+          hiddenFrom: concernedBy(report),
         },
         tx,
       ),
@@ -316,11 +339,16 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
   ): Promise<z.output<typeof fileUrlSchema>> {
     const report = await this.prisma.report.findFirst({
       where: { ...forAdmin(adminId), id, message: { attachments: { some: { fileId } } } },
-      select: { id: true },
+      select: concerned,
     });
     if (!report) throw new NotFoundException();
-    const metadata = { reportId: id, fileId };
-    await this.audit.record({ event: 'admin.report_file_opened', userId: adminId, ip, metadata });
+    await this.audit.record({
+      event: 'admin.report_file_opened',
+      userId: adminId,
+      ip,
+      metadata: { reportId: id, fileId },
+      hiddenFrom: concernedBy(report),
+    });
     return this.files.signedUrl(fileId);
   }
 
@@ -348,10 +376,9 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     );
   }
 
-  private async tellAdmins({ targetUserId, targetServer }: Concerned): Promise<void> {
-    const about = [targetUserId, targetServer?.ownerId].filter((id) => id != null);
+  private async tellAdmins(report: Concerned): Promise<void> {
     const admins = await this.prisma.user.findMany({
-      where: { platformRole: 'ADMIN', status: 'ACTIVE', id: { notIn: about } },
+      where: { platformRole: 'ADMIN', status: 'ACTIVE', id: { notIn: concernedBy(report) } },
       select: { id: true },
     });
     this.realtime.toUsers(
@@ -411,12 +438,22 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
 type Row = Prisma.ReportGetPayload<{ include: typeof parts }>;
 type Concerned = Prisma.ReportGetPayload<{ select: typeof concerned }>;
 
-/** Nobody decides about themselves, or learns who reported them. That includes their servers. */
+/** Whom a report is about, in the platform's eyes. They hear nothing of it. */
+function concernedBy({ targetUserId, targetOwnerId, targetServer }: Concerned): string[] {
+  const ids = [targetUserId, targetOwnerId, targetServer?.ownerId].filter((id) => id != null);
+  return [...new Set(ids)];
+}
+
+/**
+ * Nobody decides about themselves, or learns who reported them. That includes their servers, also
+ * those they have given away or deleted since.
+ */
 function forAdmin(adminId: string): Prisma.ReportWhereInput {
   return {
     audience: 'PLATFORM',
     AND: [
       { OR: [{ targetUserId: null }, { targetUserId: { not: adminId } }] },
+      { OR: [{ targetOwnerId: null }, { targetOwnerId: { not: adminId } }] },
       { OR: [{ targetServerId: null }, { targetServer: { ownerId: { not: adminId } } }] },
     ],
   };

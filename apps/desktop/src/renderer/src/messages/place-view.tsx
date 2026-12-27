@@ -154,10 +154,16 @@ export function PlaceView({
           }
         }}
       >
-        <header className="border-line flex h-14 shrink-0 items-center gap-2.5 border-b pr-3 pl-5">
+        <header className="border-line flex h-14 shrink-0 items-center gap-2.5 border-b max-lg:gap-1 pr-3 pl-5">
           <Icon size={18} className="text-muted shrink-0" aria-label={place.iconLabel} />
-          <h2 className="shrink-0 text-base font-semibold">{place.name}</h2>
-          <p className="text-muted min-w-0 grow truncate" title={place.description ?? undefined}>
+          <h2 className="min-w-0 truncate text-base font-semibold" title={place.name}>
+            {place.name}
+          </h2>
+          {/* Gives way first when there is little room. */}
+          <p
+            className="text-muted ml-1 min-w-0 shrink-[9999] grow truncate"
+            title={place.description ?? undefined}
+          >
             {place.description}
           </p>
           {children}

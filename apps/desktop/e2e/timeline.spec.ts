@@ -13,7 +13,7 @@ import {
 
 // Pure functions, tested without the app.
 
-const id = (n: number) => `0000000${n}-0000-7000-8000-000000000000`;
+const id = (n: number) => `${String(n).padStart(8, '0')}-0000-7000-8000-000000000000`;
 const message = (n: number, changes: Partial<Message> = {}): Message => ({
   id: id(n),
   serverId: id(0),
@@ -98,4 +98,20 @@ test('joins pages without repeating anything', () => {
   expect(seen(prepend(middle, line(2, 4)))).toBe('2345');
   expect(append(middle, line(5, 7))).toMatchObject({ newer: null });
   expect(seen(append(middle, line(5, 7)))).toBe('4567');
+});
+
+test('forgets the far end, and knows where to load it again', () => {
+  const count = ({ items }: Timeline) => items.length;
+  const long = line(301, 600, { older: id(301) });
+  const back = prepend(long, line(251, 300, { older: id(251) }));
+  expect(back).toMatchObject({ older: id(251), newer: id(550) });
+  expect([count(back), back.items[0]?.id, back.items.at(-1)?.id]).toEqual([300, id(251), id(550)]);
+  // What is written meanwhile does not leave a gap.
+  expect(insert(back, message(601))).toBe(back);
+  const forth = append(back, line(551, 600));
+  expect(forth).toMatchObject({ older: id(301), newer: null });
+  expect(count(forth)).toBe(300);
+  const live = insert(forth, message(601));
+  expect(live.items.at(-1)?.id).toBe(id(601));
+  expect(live.older).toBe(live.items[0]?.id);
 });

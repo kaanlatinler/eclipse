@@ -7,6 +7,7 @@ import {
 } from '@eclipse/shared';
 import type { z } from 'zod';
 import { PrismaService } from '../database/prisma.service.js';
+import { withTimeLimit } from '../database/time-limit.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { forbidden, PermissionService } from '../permissions/permission.service.js';
@@ -100,32 +101,40 @@ export class ReadingService {
     const rows = await this.prisma.$queryRaw<
       { channelId: string; mentions: number; readUpTo: string }[]
     >`
-      SELECT place."channelId", mentioned."count" AS "mentions", seen."id" AS "readUpTo"
-      FROM unnest(
-        ${places.map(({ channelId }) => channelId)}::uuid[],
-        ${places.map(({ joined }) => joined)}::uuid[]
-      ) AS place("channelId", "joined")
-      LEFT JOIN "channel_read_states" AS state
-        ON state."channelId" = place."channelId" AND state."userId" = ${userId}::uuid
-      CROSS JOIN LATERAL (
-        SELECT GREATEST(place."joined", state."lastReadMessageId") AS "id"
-      ) AS seen
-      CROSS JOIN LATERAL (
-        SELECT count(*)::int AS "count" FROM (
-          SELECT m."id" FROM "message_mentions" AS mention
-          JOIN "messages" AS m ON m."id" = mention."messageId"
-          WHERE mention."userId" = ${userId}::uuid AND mention."messageId" > seen."id"
-            AND m."channelId" = place."channelId" AND m."authorId" <> ALL(${silent}::uuid[])
+      WITH place AS MATERIALIZED (
+        SELECT one."channelId", GREATEST(one."joined", state."lastReadMessageId") AS "seen"
+        FROM unnest(
+          ${places.map(({ channelId }) => channelId)}::uuid[],
+          ${places.map(({ joined }) => joined)}::uuid[]
+        ) AS one("channelId", "joined")
+        LEFT JOIN "channel_read_states" AS state
+          ON state."channelId" = one."channelId" AND state."userId" = ${userId}::uuid
+      ), mentioned AS (
+        SELECT "channelId", LEAST(count(*), ${MAX_COUNTED})::int AS "count" FROM (
+          -- Once for all channels. Somebody can be in thousands of them.
+          SELECT m."channelId", m."id" FROM (
+            SELECT "messageId" FROM "message_mentions" WHERE "userId" = ${userId}::uuid
+            ORDER BY "messageId" DESC LIMIT ${MAX_LOOKED_AT}
+          ) AS recent
+          JOIN "messages" AS m ON m."id" = recent."messageId"
+          JOIN place ON place."channelId" = m."channelId" AND m."id" > place."seen"
+          WHERE m."authorId" <> ALL(${silent}::uuid[])
           UNION
-          SELECT m."id" FROM "messages" AS m
-          WHERE m."channelId" = place."channelId" AND m."id" > seen."id"
-            AND m."mentionsEveryone" AND m."authorId" <> ALL(${silent}::uuid[])
-          LIMIT ${MAX_COUNTED}
+          SELECT place."channelId", called."id" FROM place CROSS JOIN LATERAL (
+            SELECT m."id" FROM "messages" AS m
+            WHERE m."channelId" = place."channelId" AND m."id" > place."seen"
+              AND m."mentionsEveryone" AND m."authorId" <> ALL(${silent}::uuid[])
+            LIMIT ${MAX_COUNTED}
+          ) AS called
         ) AS found
-      ) AS mentioned
+        GROUP BY "channelId"
+      )
+      SELECT place."channelId", COALESCE(mentioned."count", 0) AS "mentions",
+        place."seen" AS "readUpTo"
+      FROM place LEFT JOIN mentioned ON mentioned."channelId" = place."channelId"
       WHERE EXISTS (
         SELECT 1 FROM "messages" AS m
-        WHERE m."channelId" = place."channelId" AND m."id" > seen."id"
+        WHERE m."channelId" = place."channelId" AND m."id" > place."seen"
           AND m."deletedAt" IS NULL AND m."authorId" <> ALL(${silent}::uuid[])
       )`;
     const serverOf = new Map(places.map(({ channelId, serverId }) => [channelId, serverId]));
@@ -213,28 +222,37 @@ export class ReadingService {
           SELECT "messageId" FROM "direct_messages"
           WHERE "conversationId" = ANY(${placeIds}::uuid[])
         )`;
-    const found = await this.prisma
-      .$transaction(async (tx) => {
-        const [query] = await tx.$queryRaw<{ searched: string }[]>`
+    const found = await withTimeLimit(this.prisma, SEARCH_MS, async (tx) => {
+      const [free] = await tx.$queryRaw<{ slot: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(hashtextextended(${viewerId}, 8))
+          OR pg_try_advisory_xact_lock(hashtextextended(${viewerId}, 9)) AS "slot"`;
+      if (!free?.slot) {
+        throw new ApiError(
+          HttpStatus.TOO_MANY_REQUESTS,
+          ErrorCode.RATE_LIMITED,
+          'Your last searches are still running. Try again in a moment.',
+          undefined,
+          1,
+        );
+      }
+      const [query] = await tx.$queryRaw<{ searched: string }[]>`
         SELECT querytree(websearch_to_tsquery('simple', ${q})) AS "searched"`;
-        // Nothing but excluded words would match, and read, almost every message.
-        if (!query?.searched || query.searched === 'T') return [];
-        await tx.$executeRaw`SELECT set_config('statement_timeout', ${String(SEARCH_MS)}, true)`;
-        return tx.$queryRaw<{ id: string }[]>`
+      // Nothing but excluded words would match, and read, almost every message.
+      if (!query?.searched || query.searched === 'T') return [];
+      return tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "messages"
         WHERE to_tsvector('simple', "content") @@ websearch_to_tsquery('simple', ${q})
           AND ${within} AND "deletedAt" IS NULL
           AND (${before ?? null}::uuid IS NULL OR "id" < ${before ?? null}::uuid)
         ORDER BY "id" DESC LIMIT ${SEARCH_PAGE + 1}`;
-      })
-      .catch((error: unknown) => {
-        if (!isTimeout(error)) throw error;
-        throw new ApiError(
-          HttpStatus.UNPROCESSABLE_ENTITY,
-          ErrorCode.LIMIT_REACHED,
-          'That search took too long. Try rarer words.',
-        );
-      });
+    });
+    if (!found) {
+      throw new ApiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        ErrorCode.LIMIT_REACHED,
+        'That search took too long. Try rarer words.',
+      );
+    }
     const ids = found.slice(0, SEARCH_PAGE).map(({ id }) => id);
     const items = await this.reader.read(
       { id: { in: ids } },
@@ -251,10 +269,3 @@ function firstIdAt(time: Date): string {
 }
 
 /** Postgres ended the query because of `statement_timeout`. */
-function isTimeout(error: unknown): boolean {
-  return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2010' &&
-    JSON.stringify(error.meta).includes('57014')
-  );
-}

@@ -9,6 +9,7 @@ import {
 } from '@eclipse/shared';
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
+import { changeLive, readLive } from '../lib/live-data.js';
 import { queryClient } from '../lib/query-client.js';
 import { append, isAfter, prepend, refresh, type Timeline } from './timeline.js';
 
@@ -27,7 +28,7 @@ export const timelineQuery = (placeId: string) => {
     queryKey,
     queryFn: async ({ signal }): Promise<Timeline> => {
       const known = new Set(readTimeline(placeId)?.items.map(({ id }) => id));
-      const page = await fetchPage(placeId, {}, signal);
+      const page = await readLive(queryKey, () => fetchPage(placeId, {}, signal));
       return refresh(readTimeline(placeId), known, page);
     },
     staleTime: Infinity,
@@ -36,12 +37,13 @@ export const timelineQuery = (placeId: string) => {
 
 const readTimeline = (placeId: string) => queryClient.getQueryData<Timeline>(['messages', placeId]);
 
-/** Changes a timeline if it is loaded. */
-export function changeTimeline(placeId: string, change: (timeline: Timeline) => Timeline): void {
-  queryClient.setQueryData<Timeline>(
-    timelineQuery(placeId).queryKey,
-    (current) => current && change(current),
-  );
+/** Changes a timeline if it is loaded or loading. */
+export function changeTimeline(
+  placeId: string,
+  change: (timeline: Timeline) => Timeline,
+  again?: (timeline: Timeline) => Timeline,
+): void {
+  changeLive(timelineQuery(placeId).queryKey, change, again);
 }
 
 const loading = new Set<string>();
@@ -77,7 +79,7 @@ export async function showAround(placeId: string, messageId: string): Promise<vo
 export async function showLatest(placeId: string): Promise<void> {
   const { queryKey } = timelineQuery(placeId);
   await queryClient.cancelQueries({ queryKey });
-  queryClient.setQueryData(queryKey, await fetchPage(placeId, {}));
+  queryClient.setQueryData(queryKey, await readLive(queryKey, () => fetchPage(placeId, {})));
 }
 
 export const pinsQuery = (placeId: string) =>
@@ -118,8 +120,17 @@ export const fileUrlQuery = (fileId: string) =>
 
 export const unreadQuery = queryOptions({
   queryKey: ['unread'],
-  queryFn: async ({ signal }) =>
-    (await api({ method: 'GET', path: '/unread', schema: unreadSchema, signal })).places,
+  queryFn: async ({ signal, queryKey }): Promise<UnreadPlace[]> => {
+    const places = await readLive(
+      queryKey,
+      async () =>
+        (await api({ method: 'GET', path: '/unread', schema: unreadSchema, signal })).places,
+    );
+    // The server does not know yet what was read here in this moment.
+    const isUntold = ({ placeId }: UnreadPlace) => untold.has(placeId);
+    const known = queryClient.getQueryData<UnreadPlace[]>(queryKey)?.filter(isUntold) ?? [];
+    return [...places.filter((place) => !isUntold(place)), ...known];
+  },
   staleTime: Infinity,
 });
 
@@ -132,8 +143,7 @@ export function addUnread(message: Omit<Message, 'reactions'>, selfId: string): 
     serverId === null ||
     message.mentionsEveryone ||
     message.mentions.some((person) => person.id === selfId);
-  queryClient.setQueryData(unreadQuery.queryKey, (current) => {
-    if (!current) return current;
+  const add = (current: UnreadPlace[]): UnreadPlace[] => {
     const entry = current.find((other) => other.placeId === placeId) ?? {
       serverId,
       placeId,
@@ -143,34 +153,43 @@ export function addUnread(message: Omit<Message, 'reactions'>, selfId: string): 
     };
     const next = { ...entry, mentions: Math.min(100, entry.mentions + (meant ? 1 : 0)) };
     return [...current.filter((other) => other.placeId !== placeId), next];
-  });
+  };
+  // An answer that has the place has counted the message too.
+  changeLive(unreadQuery.queryKey, add, (current) =>
+    current.some((other) => other.placeId === placeId) ? current : add(current),
+  );
 }
 
 const reported = new Map<string, string>();
 const reports = new Map<string, ReturnType<typeof setTimeout>>();
+/** Places with something that was read here and is not saved yet, with the message. */
+const untold = new Map<string, string>();
 
 /** Clears the mark at once, and tells the server a moment later about the last of a series. */
 export function markRead(placeId: string, messageId: string): void {
-  queryClient.setQueryData(unreadQuery.queryKey, (current) =>
-    current?.some((entry) => entry.placeId === placeId)
+  changeLive<UnreadPlace[]>(unreadQuery.queryKey, (current) =>
+    current.some((entry) => entry.placeId === placeId)
       ? current.filter((entry) => entry.placeId !== placeId)
       : current,
   );
   const last = reported.get(placeId);
   if (last && !isAfter(messageId, last)) return;
   reported.set(placeId, messageId);
+  untold.set(placeId, messageId);
   clearTimeout(reports.get(placeId));
   reports.set(
     placeId,
     setTimeout(() => {
       reports.delete(placeId);
-      api({ method: 'PUT', path: `/places/${placeId}/read`, body: { messageId } }).catch(
-        (error: unknown) => {
+      api({ method: 'PUT', path: `/places/${placeId}/read`, body: { messageId } })
+        .catch((error: unknown) => {
           // It stays unread on other devices until the next message is read here.
           reported.delete(placeId);
           console.warn('Could not save what was read:', error);
-        },
-      );
+        })
+        .finally(() => {
+          if (untold.get(placeId) === messageId) untold.delete(placeId);
+        });
     }, 500),
   );
 }
@@ -179,4 +198,5 @@ export function forgetReading(): void {
   for (const timer of reports.values()) clearTimeout(timer);
   reports.clear();
   reported.clear();
+  untold.clear();
 }

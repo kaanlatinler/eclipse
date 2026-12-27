@@ -56,12 +56,13 @@ export type Credentials = z.infer<typeof credentialsSchema>;
 /** The password proves that this registration, not another one for the address, is meant. */
 export const verifyEmailSchema = credentialsSchema.extend({ code: emailCodeSchema });
 
+const PRINTABLE = /^\P{Cc}*$/u;
 export const deviceSchema = z.object({
   /** Sent when this device signed in before, so it is listed once. */
   id: idSchema.optional(),
-  name: z.string().trim().min(1).max(100),
+  name: z.string().trim().min(1).max(100).regex(PRINTABLE),
   platform: z.enum(['win32', 'darwin', 'linux']),
-  appVersion: z.string().min(1).max(32),
+  appVersion: z.string().min(1).max(32).regex(PRINTABLE),
 });
 export const loginSchema = credentialsSchema.extend({ device: deviceSchema });
 

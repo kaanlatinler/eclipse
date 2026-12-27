@@ -55,7 +55,13 @@ export const createFriendRequestSchema = z.union([
       .trim()
       .toLowerCase()
       .transform((name) => name.replace(/^@/, ''))
-      .pipe(z.string().min(1, 'Enter a username').max(32, 'Usernames are shorter')),
+      .pipe(
+        z
+          .string()
+          .min(1, 'Enter a username')
+          .max(32, 'Usernames are shorter')
+          .regex(/^\P{Cc}*$/u, 'Usernames have no such characters'),
+      ),
   }),
 ]);
 

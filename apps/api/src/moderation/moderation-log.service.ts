@@ -21,6 +21,11 @@ export class ModerationLogService {
     return id;
   }
 
+  /** A deleted channel has no name or place here any more, although it is not erased yet. */
+  async forgetChannel(channelId: string, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.moderationLog.updateMany({ where: { channelId }, data: { channelId: null } });
+  }
+
   /** Whether somebody had closed their account themselves before the last suspension. */
   async wasDeactivated(userId: string, tx: Prisma.TransactionClient): Promise<boolean> {
     const last = await tx.moderationLog.findFirst({

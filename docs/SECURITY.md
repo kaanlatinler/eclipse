@@ -23,7 +23,7 @@ This describes the design. [STATUS.md](STATUS.md) says which parts are built and
 - **Storage on the device**: the refresh token exists only in the main process, encrypted with Electron `safeStorage` and bound to the API's address. If Linux has no keyring, it stays in memory, the app says so, and the user signs in again after a restart. It is never written in plain text.
 - **Emailed codes**: ten random characters (50 bits), typed into the app. Stored as an HMAC under a key derived from `AUTH_SECRET`, single use, and only the newest works. Verification lasts 24 hours, an email change one hour, a password reset 30 minutes. There are no links, so nothing leaks through logs or mail scanners. Verifying an address also needs the password of the registration, so nobody can slip their own registration under the owner's code. A reset revokes every session, and any change of credentials voids all codes.
 - **Enumeration**: registration, resend and reset give the same response whether or not the address exists, and do the work that differs in the background. Login does the same hashing work for unknown addresses, and treats an unverified account as a wrong password. Registering an address that is taken sends its owner an email. Usernames are public by design. Unverified accounts are deleted after 7 days.
-- **Throttling**: Redis counters per network, per account and per pair, counted before the attempt so that parallel guesses do not slip through. Waits double after repeated attempts. Limits that a stranger can use up for somebody else stay short, 30 seconds for signing in and 10 minutes for mail, so nobody is locked out for long. Someone with many networks can still keep such a wait going. IPv6 clients are counted per /64.
+- **Throttling**: Redis counters per network, per account and per pair, counted before the attempt so that parallel guesses do not slip through. Waits double after repeated attempts. Limits that a stranger can use up for somebody else stay short, 30 seconds for signing in and 10 minutes for mail, so nobody is locked out for long. Someone with many networks can still keep such a wait going. IPv6 clients are counted per /64. One signed-in person makes at most 200 requests at once and then 20 a second, whatever they ask for, and two searches at a time, so nobody can keep all database connections busy alone.
 - **Sensitive changes** (password, email, deactivation, deletion) require the current password.
 - **Audit**: sign-ins, failures, password and email changes, revocations and token reuse are recorded for 180 days, without secrets. Two lost refresh answers in a row look like token reuse and end the session.
 
@@ -84,7 +84,7 @@ An ID the caller may not see returns 404, the same as one that does not exist.
 - They get no other rights: not into servers, conversations or files. They see a message or file only if somebody reported it to them. Opening such a file, deleting such a message, closing reports, suspending, reinstating and deleting servers go to the audit log. Looking at the lists does not.
 - Suspending an account and deleting a server need a reason and the administrator's own password. Administrators cannot suspend each other or themselves: that takes the command line first.
 - A suspension ends every session, connection and call. The person gets the reason by mail, and so does the owner of a deleted server.
-- They do not see reports about themselves or their own servers, nor how many there are. With only one administrator nobody does, so appoint at least two.
+- They do not see reports about themselves or their own servers, nor how many there are, nor in the audit log what became of them. Whoever owned a server when it was reported stays shut out, also after they gave it away or deleted it. With only one administrator nobody does, so appoint at least two.
 - They see names and the IP addresses in the audit log, not email addresses.
 
 ## Voice, video and screen sharing
@@ -109,7 +109,7 @@ An ID the caller may not see returns 404, the same as one that does not exist.
 - Size per file and storage per person are limited. A deleted file counts until its upload URL has ended, because the space could be filled again until then.
 - Object keys are random. The original name is only metadata, returned through `Content-Disposition: attachment`.
 - Pictures of people and servers are PNG files of exactly 256 by 256 pixels and at most 300 KB. The app makes them from whatever the person chooses, which also drops hidden data such as the place a photo was taken. The API reads the size from the file itself, so nobody can make others decode a huge picture.
-- Such a picture is fetched by its ID, by anybody signed in who has it. IDs come only with the person or server. A URL lasts an hour, and ends at once when the picture is replaced. Attachments are never given out this way.
+- Such a picture is fetched by its ID, by anybody signed in who has it. IDs come only with the person or server. A URL lasts an hour, and ends at once when the picture is replaced or its server deleted. Attachments are never given out this way.
 - The bucket is private. Signed URLs fix the content type, and always say download.
 
 ## Link previews (SSRF)

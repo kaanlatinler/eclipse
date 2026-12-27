@@ -16,6 +16,8 @@ const envSchema = z
       .transform((value) => value.split(',').map((origin) => origin.trim()))
       .pipe(z.array(z.string().regex(/^[a-z][a-z0-9+.-]*:\/\/[^/*\s]+$/i, 'not an origin')).min(1)),
     DATABASE_URL: postgresUrl,
+    /** Of each instance. All together have to stay below `max_connections` of PostgreSQL. */
+    DATABASE_CONNECTIONS: z.coerce.number().int().min(2).max(200).default(20),
     REDIS_URL: redisUrl,
     /** Root of the keys that sign access tokens and protect emailed codes. */
     AUTH_SECRET: z.string().min(43, 'needs at least 43 characters of random data'),

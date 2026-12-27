@@ -70,6 +70,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
   private timer?: NodeJS.Timeout;
   private surveyTimer?: NodeJS.Timeout;
   private closed = false;
+  private readonly working = new Set<Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -94,10 +95,12 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
     }, SURVEY_MS).unref();
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     this.closed = true;
     clearInterval(this.timer);
     clearInterval(this.surveyTimer);
+    // What a look has found is stored before it is told, and nobody else would tell it.
+    await Promise.all(this.working);
   }
 
   async joinChannel(auth: Auth, channelId: string, state: VoiceState): Promise<VoiceTicket> {
@@ -277,10 +280,11 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
   /** Looks at every room that is due. */
   private work(): void {
     if (this.closed) return;
-    void this.attempt('Looking for rooms', async () => {
+    const work = this.attempt('Looking for rooms', async () => {
       const claims = await this.store.claim();
       await Promise.all(claims.map((claim) => this.handle(claim)));
-    });
+    }).finally(() => this.working.delete(work));
+    this.working.add(work);
   }
 
   private async handle(claim: Claim): Promise<void> {
@@ -413,7 +417,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy, Ac
       };
     }
     const channel = await this.prisma.channel.findUnique({
-      where: { id },
+      where: { id, deletedAt: null },
       select: { id: true, serverId: true, type: true, userLimit: true },
     });
     if (channel?.type !== 'VOICE') return null;

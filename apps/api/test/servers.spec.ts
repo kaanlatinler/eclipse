@@ -11,6 +11,7 @@ import {
 } from '@eclipse/shared';
 import type { Response } from 'supertest';
 import { PrismaService } from '../src/database/prisma.service.js';
+import { RemovalService } from '../src/removal/removal.service.js';
 import { createTestApp } from './create-test-app.js';
 import { idOf, PASSWORD, Person } from './person.js';
 import { createServer } from './server-setup.js';
@@ -583,14 +584,77 @@ describe('servers', () => {
     });
 
     it('deletes with the password, and everything in it', async () => {
-      const { owner, id, path, addMember } = await setup();
-      await addMember();
+      const { owner, id, path, view, invite, addMember } = await setup();
+      const [member, outsider] = [await addMember(), await join()];
+      const code = await invite();
+      const [channel] = (await view()).channels;
+      const messages = `/places/${channel?.id ?? ''}/messages`;
+      const said = await member
+        .send('post', messages, { content: 'Hello', clientNonce: randomUUID() })
+        .expect(201);
+      const report = { type: 'SERVER', targetId: id, reason: 'SPAM', to: 'PLATFORM' };
+      await member.send('post', '/reports', report).expect(204);
       await owner.send('post', `${path}/delete`, { currentPassword: 'wrong' }).expect(403);
       await owner.send('post', `${path}/delete`, { currentPassword: PASSWORD }).expect(204);
+
+      // At once, although nothing is erased yet.
+      for (const who of [owner, member]) {
+        await who.send('get', path).expect(404);
+        await who.send('get', messages).expect(404);
+        expect((await who.send('get', '/servers').expect(200)).body).toEqual({ servers: [] });
+        expect((await who.send('get', '/channels').expect(200)).body).toEqual({ channels: [] });
+      }
+      await owner.send('post', `${path}/delete`, { currentPassword: PASSWORD }).expect(404);
+      await outsider.send('get', `/invitations/${code}`).expect(404);
+      await outsider.send('post', `/invitations/${code}/accept`).expect(404);
+      // Its owner is free to go.
+      await owner.send('post', '/auth/delete-account', { currentPassword: PASSWORD }).expect(204);
+
+      await app.get(RemovalService).run();
+      expect(await prisma.server.findUnique({ where: { id } })).toBeNull();
       expect(await prisma.channel.count({ where: { serverId: id } })).toBe(0);
       expect(await prisma.serverMember.count({ where: { serverId: id } })).toBe(0);
+      const { id: messageId } = said.body as { id: string };
+      expect(await prisma.message.findUnique({ where: { id: messageId } })).toBeNull();
+      expect(
+        await prisma.report.count({ where: { reporterId: idOf(member), targetServerId: null } }),
+      ).toBe(1);
       const audit = await prisma.auditLog.findMany({ where: { userId: idOf(owner) } });
       expect(audit).toContainEqual(expect.objectContaining({ event: 'server.deleted' }));
+    });
+
+    it('hides a deleted channel at once, and erases it afterwards', async () => {
+      const { owner, path, view, addMember, addChannel } = await setup();
+      const member = await addMember();
+      const [category, before] = [
+        await addChannel({ type: 'CATEGORY', name: 'old' }),
+        (await view()).channels.length,
+      ];
+      const channel = await addChannel({ name: 'gone', parentId: category.id });
+      const messages = `/places/${channel.id}/messages`;
+      const said = await member
+        .send('post', messages, { content: 'zebra', clientNonce: randomUUID() })
+        .expect(201);
+      const { id: messageId } = said.body as { id: string };
+      await owner.send('delete', `/channels/${channel.id}`).expect(204);
+
+      expect((await view()).channels).toHaveLength(before);
+      await owner.send('delete', `/channels/${channel.id}`).expect(404);
+      await owner.send('get', `/channels/${channel.id}/permissions`).expect(404);
+      await member.send('get', messages).expect(404);
+      await member
+        .send('post', messages, { content: 'late', clientNonce: randomUUID() })
+        .expect(404);
+      await member.send('delete', `/messages/${messageId}`).expect(404);
+      const found = await member.send('get', `${path}/search?q=zebra`).expect(200);
+      expect((found.body as { items: unknown[] }).items).toEqual([]);
+      const log = await owner.send('get', `${path}/moderation-log`).expect(200);
+      expect(JSON.stringify(log.body)).not.toContain(channel.id);
+
+      await app.get(RemovalService).run();
+      expect(await prisma.channel.findUnique({ where: { id: channel.id } })).toBeNull();
+      expect(await prisma.message.findUnique({ where: { id: messageId } })).toBeNull();
+      expect(await prisma.channel.findUnique({ where: { id: category.id } })).not.toBeNull();
     });
 
     it('records what moderators do', async () => {

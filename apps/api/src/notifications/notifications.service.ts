@@ -210,8 +210,14 @@ export class NotificationsService implements OnApplicationBootstrap, OnModuleDes
 
   /** Matches what the person can see now. */
   private async visible(userId: string): Promise<Prisma.NotificationWhereInput> {
-    const servers = await this.permissions.forEveryServer(userId);
-    const channelIds = servers.flatMap(({ channels }) => channels.map(({ channel }) => channel.id));
+    const about = await this.prisma.notification.groupBy({
+      by: 'channelId',
+      where: { userId, channelId: { not: null } },
+    });
+    const channelIds = await this.permissions.visibleAmong(
+      userId,
+      about.flatMap(({ channelId }) => channelId ?? []),
+    );
     return {
       AND: [
         { OR: [{ channelId: null }, { channelId: { in: channelIds } }] },

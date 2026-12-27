@@ -224,6 +224,8 @@ model Server {
   ownerId     String   @db.Uuid
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  /// Set when it is deleted. Nobody can see it from then on, and `RemovalService` erases it.
+  deletedAt    DateTime? @db.Timestamptz(3)
 
   // Restrict: ownership must be transferred before an owner's row can go.
   owner                User                  @relation("ServerOwner", fields: [ownerId], references: [id], onDelete: Restrict)
@@ -391,6 +393,8 @@ model Channel {
   userLimit   Int?
   createdAt   DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime    @updatedAt @db.Timestamptz(3)
+  /// Set when it is deleted. Nobody can see it from then on, and `RemovalService` erases it.
+  deletedAt  DateTime? @db.Timestamptz(3)
 
   server               Server                @relation(fields: [serverId], references: [id], onDelete: Cascade)
   // NoAction: deleting a category first moves its channels out, in one transaction.
@@ -842,6 +846,8 @@ model Report {
   targetType     ReportTarget
   targetUserId   String?      @db.Uuid
   targetServerId String?      @db.Uuid
+  /// Whoever owned the server then. Stays when the server is handed over or deleted.
+  targetOwnerId  String?      @db.Uuid
   messageId      String?      @db.Uuid
   reason         ReportReason
   details        String?      @db.VarChar(1000)
@@ -928,6 +934,8 @@ model AuditLog {
   event     String   @db.VarChar(64)
   ipAddress String?  @db.Inet
   metadata  Json?
+  /// Administrators who must not learn of it, because it is about a report on them.
+  hiddenFrom String[] @default([]) @db.Uuid
   createdAt DateTime @default(now()) @db.Timestamptz(3)
 
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)

@@ -35,6 +35,8 @@ export interface AuditEntry {
   /** Null for what is done on the server's command line. */
   ip: string | null;
   metadata?: Prisma.InputJsonObject;
+  /** Administrators who do not find it in the log. */
+  hiddenFrom?: string[];
 }
 
 @Injectable()
@@ -43,11 +45,11 @@ export class AuditService {
 
   /** Pass the transaction when the entry must exist exactly if the change does. */
   async record(
-    { event, userId, ip, metadata }: AuditEntry,
+    { event, userId, ip, metadata, hiddenFrom = [] }: AuditEntry,
     db: Prisma.TransactionClient = this.prisma,
   ): Promise<void> {
     await db.auditLog.create({
-      data: { event, userId, ipAddress: ip, ...(metadata && { metadata }) },
+      data: { event, userId, ipAddress: ip, hiddenFrom, ...(metadata && { metadata }) },
     });
   }
 }

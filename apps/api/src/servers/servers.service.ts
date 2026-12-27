@@ -19,6 +19,7 @@ import { FilesService } from '../files/files.service.js';
 import { ApiError } from '../http/api-error.js';
 import { MailService } from '../mail/mail.service.js';
 import { ModerationLogService } from '../moderation/moderation-log.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import {
   type Access,
   forbidden,
@@ -54,6 +55,7 @@ export class ServersService {
     private readonly audit: AuditService,
     private readonly realtime: RealtimePublisher,
     private readonly files: FilesService,
+    private readonly notifications: NotificationsService,
     private readonly mail: MailService,
   ) {}
 
@@ -138,15 +140,17 @@ export class ServersService {
   ): Promise<void> {
     requireOwner(await this.permissions.forServer(userId, serverId));
     await this.passwords.confirm(userId, currentPassword);
-    await this.permissions.change(userId, serverId, async (tx, access) => {
+    const icon = await this.permissions.change(userId, serverId, async (tx, access) => {
       requireOwner(access);
-      const { name } = await tx.server.delete({ where: { id: serverId } });
-      // The server's own log is gone with it.
+      const { name, iconFileId } = await this.remove(serverId, tx);
+      // The server's own log goes with it.
       await this.audit.record(
         { event: 'server.deleted', userId, ip, metadata: { serverId, name } },
         tx,
       );
+      return iconFileId;
     });
+    if (icon) await this.files.discardLeftovers([icon]);
   }
 
   /** For the platform's administrators. The caller has checked that it is one. */
@@ -156,14 +160,14 @@ export class ServersService {
     reason: string,
     ip: string,
   ): Promise<void> {
-    const { name, email } = await this.permissions.changeAsPlatform(serverId, async (tx) => {
+    const { name, email, icon } = await this.permissions.changeAsPlatform(serverId, async (tx) => {
       const server = await tx.server.findUnique({
-        where: { id: serverId },
+        where: { id: serverId, deletedAt: null },
         include: { owner: { select: { email: true } } },
       });
       if (!server) throw new NotFoundException();
       const { name, ownerId } = server;
-      await tx.server.delete({ where: { id: serverId } });
+      const { iconFileId: icon } = await this.remove(serverId, tx);
       await this.log.record(
         {
           action: 'SERVER_REMOVED',
@@ -183,9 +187,32 @@ export class ServersService {
         },
         tx,
       );
-      return { name, email: server.owner.email };
+      return { name, email: server.owner.email, icon };
     });
+    if (icon) await this.files.discardLeftovers([icon]);
     if (email) this.mail.send(mails.serverRemoved(email, name, reason));
+  }
+
+  /** Nobody is in it any more, and so nobody can see it. `RemovalService` erases the rest. */
+  private async remove(
+    serverId: string,
+    tx: Db,
+  ): Promise<{ name: string; iconFileId: string | null }> {
+    await tx.serverMember.deleteMany({ where: { serverId } });
+    await tx.invitation.deleteMany({ where: { serverId } });
+    await this.notifications.withdraw({ serverId }, tx);
+    const where = { id: serverId };
+    const select = { name: true, iconFileId: true };
+    const before = await tx.server.findUniqueOrThrow({ where, select });
+    await tx.server.update({ where, data: { deletedAt: new Date(), iconFileId: null } });
+    return before;
+  }
+
+  /** Those that are deleted, once all their channels are erased. */
+  async eraseRemoved(): Promise<void> {
+    await this.prisma.server.deleteMany({
+      where: { deletedAt: { not: null }, channels: { none: {} } },
+    });
   }
 
   async transfer(

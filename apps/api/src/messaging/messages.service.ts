@@ -32,6 +32,7 @@ import { MessageReader } from './message-reader.js';
 const SEND = { name: 'message-send', burst: 10, everyMs: 1_000 };
 const CHANGE = { name: 'message-change', burst: 20, everyMs: 500 };
 const MAX_MENTIONS = 20;
+const ERASED_AT_ONCE = 2_000;
 
 type Db = Prisma.TransactionClient;
 type Created = Awaited<ReturnType<NotificationsService['create']>>;
@@ -240,6 +241,18 @@ export class MessagesService {
       return { fileIds: await this.empty(messageId, tx), notified };
     });
     await this.afterRemoval(place, messageId, removed);
+  }
+
+  /** All that was written in a channel that is deleted. A little at a time, so nobody waits. */
+  async eraseIn(channelId: string, more: () => boolean): Promise<void> {
+    while (more()) {
+      const erased = await this.prisma.$executeRaw`
+        DELETE FROM "messages" WHERE "id" IN (
+          SELECT "id" FROM "messages" WHERE "channelId" = ${channelId}::uuid
+          LIMIT ${ERASED_AT_ONCE} FOR UPDATE SKIP LOCKED
+        )`;
+      if (erased === 0) return;
+    }
   }
 
   /** For the platform's administrators. The caller has checked that it is one, and that they may. */

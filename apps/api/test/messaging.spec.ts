@@ -22,6 +22,7 @@ import type { Response } from 'supertest';
 import { AccessTokenService } from '../src/auth/access-token.service.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { FilesCleanupService } from '../src/files/files-cleanup.service.js';
+import { RemovalService } from '../src/removal/removal.service.js';
 import { StorageService } from '../src/files/storage.service.js';
 import { LinkPreviewsService } from '../src/messaging/link-previews.service.js';
 import { RealtimeGateway } from '../src/realtime/realtime.gateway.js';
@@ -618,6 +619,20 @@ describe('messaging', () => {
     await kaan.send('get', `${path}/search?q=a`).expect(400);
   });
 
+  it('runs two searches of one person at a time', async () => {
+    const { owner, kaan, room, path } = await setup();
+    await say(owner, room, 'eclipse');
+    const search = (who: Person) => who.send('get', `${path}/search?q=eclipse`);
+    await prisma.$transaction(async (tx) => {
+      for (const slot of [8, 9]) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${idOf(kaan)}, ${slot}::int))`;
+      }
+      await search(kaan).expect(429);
+      await search(owner).expect(200);
+    });
+    await search(kaan).expect(200);
+  });
+
   describe('files', () => {
     const declare = (who: Person, name: string, size: number) =>
       who.send('post', '/files', { name, size });
@@ -772,6 +787,7 @@ describe('messaging', () => {
         where: { id: { in: [unsent.id, lost.id] } },
         data: { createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) },
       });
+      await app.get(RemovalService).run();
       await app.get(FilesCleanupService).run();
       const left = await prisma.storedFile.findMany({ where: { ownerId: idOf(kaan) } });
       expect(left.map(({ id }) => id)).toEqual([fresh.id]);

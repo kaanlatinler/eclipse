@@ -42,12 +42,14 @@ Anything between people locks their user rows in the order of the IDs, so a bloc
 | --- | --- |
 | Account | The row stays as a tombstone: email, password, profile, devices and sessions are erased and the username is replaced. Messages keep an author shown as "Deleted user". Owned servers must be transferred or deleted first. Groups go on with another owner |
 | The last person leaves a group | The conversation and everything in it |
-| Server | Everything in it, by cascade. Its files belong to no message then, and the hourly cleanup removes them |
-| Channel | Its messages, by cascade |
+| Server | It is marked with `deletedAt`, and members, invitations and notifications go at once, so nobody can reach it. What was in it is erased in the background, and its files by the hourly cleanup |
+| Channel | The same: hidden at once, erased in the background |
 | Category | Its channels move to the top level |
 | Message | The row stays with empty content, so replies and paging hold. Attachments are deleted |
 | Membership | Roles and personal allowances. Personal denials stay |
 | Role | Assignments and overrides, by cascade |
+
+A channel can hold a million messages, and deleting those takes minutes. `RemovalService` looks every minute for what is marked, and erases 2,000 messages at a time, then the channel, then the server. Every query that finds a server or channel has to leave out the marked ones. `PermissionService` does so for everything that goes through it.
 
 `moderation_logs` and `audit_logs` are append-only. Audit entries and closed reports are kept for 180 days. An open report to the platform outlives the message or server it is about. One to the moderators goes with its channel.
 
@@ -56,6 +58,13 @@ Anything between people locks their user rows in the order of the IDs, so a bloc
 `messages`, `servers` and `channels` have a GIN index on `to_tsvector('simple', …)`. The `simple` configuration is used, because content can be in any language. Users are matched by prefix on `username` and `displayName`. Every search names the channels the caller can see, so nothing is filtered after the fact.
 
 `messages` also has a partial index on messages that mention everyone, for counting unread mentions.
+
+## Speed
+
+- `PermissionService` reads membership, roles and the server in one query. For one channel it loads only that channel, its category and what is in it.
+- Unread channels are counted in one query for all of somebody's servers. Mentions count up to 100 per channel, among the latest 1,000 of the person.
+- Each API instance uses up to `DATABASE_CONNECTIONS` connections. A statement ends after 30 seconds, a search for messages after 3 and for people after 1.
+- `pnpm --filter @eclipse/api perf` measures all this. See [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Migrations
 

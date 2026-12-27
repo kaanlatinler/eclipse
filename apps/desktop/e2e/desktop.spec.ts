@@ -66,7 +66,9 @@ test('an invitation link shows the server, and joins only after a click', async 
 test('closing the window leaves the app running if the person wants that', async () => {
   await ben.button('Your account').click();
   const settings = ben.page.getByRole('region', { name: 'This computer' });
-  await settings.getByLabel('Keep running in the tray when the window is closed').check();
+  // On Windows and macOS it is on from the start, and only a change is saved.
+  await settings.getByLabel(/^Keep running/).uncheck();
+  await settings.getByLabel(/^Keep running/).check();
   await expect.poll(async () => (await preferences()).keepRunning).toBe(true);
   await ben.app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.close();
@@ -78,11 +80,11 @@ test('closing the window leaves the app running if the person wants that', async
   await expect.poll(async () => (await window(ben)).visible).toBe(true);
 });
 
-const preferences = async () =>
-  JSON.parse(await readFile(join(ben.profile, 'preferences.json'), 'utf8')) as Record<
-    string,
-    unknown
-  >;
+/** Empty until something is saved. Linux does that by itself when it places the window. */
+const preferences = async () => {
+  const saved = await readFile(join(ben.profile, 'preferences.json'), 'utf8').catch(() => '{}');
+  return JSON.parse(saved) as Record<string, unknown>;
+};
 
 test('no key that somebody types with can become a global shortcut', () => {
   const isAllowed = (keys: string) => globalShortcutSchema.safeParse(keys).success;
@@ -105,6 +107,23 @@ test('no key that somebody types with can become a global shortcut', () => {
     expect(isAllowed(keys), keys).toBe(false);
   }
 });
+
+/** Control, Alt and M, for whatever program is in front. */
+const pressAnywhere = () => {
+  const [program, ...options] = {
+    win32: [
+      'powershell',
+      '-Command',
+      "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('^%m')",
+    ],
+    darwin: [
+      'osascript',
+      '-e',
+      'tell application "System Events" to key code 46 using {control down, option down}',
+    ],
+  }[process.platform as string] ?? ['xdotool', 'key', 'ctrl+alt+m'];
+  return run(program ?? '', options);
+};
 
 test('a shortcut mutes from any program', async () => {
   const settings = ben.page.getByRole('region', { name: 'This computer' });
@@ -132,9 +151,9 @@ test('a shortcut mutes from any program', async () => {
     BrowserWindow.getAllWindows()[0]?.minimize();
   });
   // Pressed for the whole screen, not for the page.
-  await run('xdotool', ['key', 'ctrl+alt+m']);
+  await pressAnywhere();
   await expect(bar.getByRole('button', { name: 'Unmute' })).toBeAttached();
-  await run('xdotool', ['key', 'ctrl+alt+m']);
+  await pressAnywhere();
   await expect(bar.getByRole('button', { name: 'Mute', exact: true })).toBeAttached();
   await bar.getByRole('button', { name: 'Leave' }).evaluate((button: HTMLElement) => {
     button.click();

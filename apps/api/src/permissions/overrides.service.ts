@@ -128,6 +128,11 @@ export class OverridesService {
     await this.write(serverId, channelId, z.array(overrideSchema).parse(folded), tx);
   }
 
+  /** Of a channel that is being deleted. */
+  async remove(channelId: string, tx: Db): Promise<void> {
+    await tx.channelPermission.deleteMany({ where: { channelId } });
+  }
+
   private async write(
     serverId: string,
     channelId: string,
