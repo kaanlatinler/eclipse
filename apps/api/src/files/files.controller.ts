@@ -4,6 +4,8 @@ import {
   createFileSchema,
   type fileUrlSchema,
   idSchema,
+  pictureQuerySchema,
+  type pictureUrlsSchema,
   type uploadSchema,
 } from '@eclipse/shared';
 import type { z } from 'zod';
@@ -22,6 +24,15 @@ export class FilesController {
     @Body({ schema: createFileSchema }) body: z.output<typeof createFileSchema>,
   ): Promise<z.output<typeof uploadSchema>> {
     return this.files.declare(userId, body);
+  }
+
+  @Post('pictures')
+  @HttpCode(HttpStatus.OK)
+  pictures(
+    @CurrentAuth() { userId }: Auth,
+    @Body({ schema: pictureQuerySchema }) { ids }: z.output<typeof pictureQuerySchema>,
+  ): Promise<z.output<typeof pictureUrlsSchema>> {
+    return this.files.pictures(userId, ids);
   }
 
   @Post(':fileId/complete')

@@ -158,6 +158,7 @@ function Entry({
         <Avatar
           name={title}
           color={direct ? other.accentColor : null}
+          picture={direct ? other.avatar : null}
           {...(direct && { presence: other.presence })}
           className="size-8 text-xs"
         />

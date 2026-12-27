@@ -27,7 +27,7 @@ export function Occupants({ channelId, members, server, selfId }: OccupantsProps
   return (
     <>
       <ul className="mb-1.5 pl-6">
-        {members.map(({ id, name, accentColor, muted, deafened, camera, screen }) => (
+        {members.map(({ id, name, accentColor, avatar, muted, deafened, camera, screen }) => (
           <li key={id} className="group flex items-center gap-1 pr-2">
             <button
               type="button"
@@ -42,7 +42,12 @@ export function Occupants({ channelId, members, server, selfId }: OccupantsProps
                   speaking?.has(id) && 'shadow-[0_0_0_2px_var(--color-corona)]',
                 )}
               >
-                <Avatar name={name} color={accentColor} className="size-6 text-[0.625rem]" />
+                <Avatar
+                  name={name}
+                  color={accentColor}
+                  picture={avatar}
+                  className="size-6 text-[0.625rem]"
+                />
               </span>
               <span className="grow truncate">{name}</span>
               {screen && (

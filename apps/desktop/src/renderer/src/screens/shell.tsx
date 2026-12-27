@@ -94,7 +94,7 @@ export function Shell({ self, info }: ShellProps) {
           />
         </div>
         <ul className="flex min-h-0 flex-col gap-3 overflow-y-auto px-3">
-          {servers.data?.map(({ id, name }) => {
+          {servers.data?.map(({ id, name, icon }) => {
             const current = !inAccount && !home && id === serverId;
             const news = loud.filter((entry) => entry.serverId === id);
             return (
@@ -112,7 +112,7 @@ export function Shell({ self, info }: ShellProps) {
                     current ? 'border-violet' : 'hover:border-line',
                   )}
                 >
-                  <Avatar name={name} className="size-11" />
+                  <Avatar name={name} picture={icon} className="size-11" />
                 </button>
                 <Badge
                   count={count(news)}
@@ -139,7 +139,12 @@ export function Shell({ self, info }: ShellProps) {
             inAccount ? 'border-violet' : 'hover:border-line',
           )}
         >
-          <Avatar name={self.displayName} color={self.accentColor} className="size-11" />
+          <Avatar
+            name={self.displayName}
+            color={self.accentColor}
+            picture={self.avatar}
+            className="size-11"
+          />
         </button>
       </nav>
       <main className="relative min-h-0 overflow-hidden">

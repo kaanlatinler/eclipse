@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
 import { ChannelsModule } from '../channels/channels.module.js';
+import { FilesModule } from '../files/files.module.js';
 import { ModerationModule } from '../moderation/moderation.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { PermissionsModule } from '../permissions/permissions.module.js';
@@ -14,6 +15,7 @@ import { ServersService } from './servers.service.js';
 @Module({
   imports: [
     AuthModule,
+    FilesModule,
     PermissionsModule,
     ChannelsModule,
     ModerationModule,

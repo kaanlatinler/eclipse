@@ -14,6 +14,7 @@ import { ChannelsService } from '../channels/channels.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { withoutUndefined } from '../database/without-undefined.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { FilesService } from '../files/files.service.js';
 import { ApiError } from '../http/api-error.js';
 import { ModerationLogService } from '../moderation/moderation-log.service.js';
 import {
@@ -50,16 +51,21 @@ export class ServersService {
     private readonly log: ModerationLogService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimePublisher,
+    private readonly files: FilesService,
   ) {}
 
   /** In the order they were joined. */
   async list(userId: string): Promise<ServerSummary[]> {
     const memberships = await this.prisma.serverMember.findMany({
       where: { userId },
-      select: { server: { select: { id: true, name: true } } },
+      select: { server: { select: { id: true, name: true, iconFileId: true } } },
       orderBy: { joinedAt: 'asc' },
     });
-    return memberships.map(({ server }) => server);
+    return memberships.map(({ server: { id, name, iconFileId } }) => ({
+      id,
+      name,
+      icon: iconFileId,
+    }));
   }
 
   async get(userId: string, serverId: string): Promise<Server> {
@@ -98,6 +104,27 @@ export class ServersService {
       );
       return this.describe(access, tx);
     });
+  }
+
+  async setIcon(userId: string, serverId: string, fileId: string | null): Promise<Server> {
+    const { before, server } = await this.permissions.change(
+      userId,
+      serverId,
+      async (tx, access) => {
+        requirePermission(access, 'MANAGE_SERVER');
+        if (fileId) await this.files.claimPicture(userId, fileId, 'SERVER_ICON', tx);
+        const where = { id: serverId };
+        const { iconFileId } = await tx.server.findUniqueOrThrow({ where });
+        const { name } = await tx.server.update({ where, data: { iconFileId: fileId } });
+        await this.log.record(
+          { serverId, actorId: userId, action: 'SERVER_UPDATED', details: { name } },
+          tx,
+        );
+        return { before: iconFileId, server: await this.describe(access, tx) };
+      },
+    );
+    if (before) await this.files.discard([before]);
+    return server;
   }
 
   async delete(
@@ -146,13 +173,14 @@ export class ServersService {
   }
 
   private async describe(access: Access, db: Db): Promise<Server> {
-    const { id, name, description, ownerId } = await db.server.findUniqueOrThrow({
+    const { id, name, description, ownerId, iconFileId } = await db.server.findUniqueOrThrow({
       where: { id: access.serverId },
     });
     return {
       id,
       name,
       description,
+      icon: iconFileId,
       ownerId,
       permissions: [...access.permissions],
       rank: access.rank,

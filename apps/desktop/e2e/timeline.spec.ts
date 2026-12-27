@@ -19,7 +19,7 @@ const message = (n: number, changes: Partial<Message> = {}): Message => ({
   serverId: id(0),
   placeId: id(0),
   clientNonce: id(n),
-  author: { id: id(9), username: 'a', name: 'A', accentColor: null },
+  author: { id: id(9), username: 'a', name: 'A', accentColor: null, avatar: null },
   content: `${n}`,
   createdAt: '2026-12-27T00:00:00.000Z',
   editedAt: null,

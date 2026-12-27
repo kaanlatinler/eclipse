@@ -5,6 +5,7 @@ import { Dialog } from '../components/dialog.js';
 import { Field } from '../components/field.js';
 import { Form } from '../components/form.js';
 import { useForm } from '../lib/use-form.js';
+import { PictureField } from '../components/picture-field.js';
 import { NotifyAbout } from '../social/notify-about.js';
 import { change, serverPath } from './queries.js';
 
@@ -43,23 +44,31 @@ function Details({ server }: { server: Server }) {
     change(server.id, 'PATCH', serverPath(server.id), body),
   );
   return (
-    <Form form={form} submit="Save changes">
-      <Field
-        label="Name"
-        name="name"
-        autoComplete="off"
-        defaultValue={server.name}
-        error={form.errors['name']}
+    <>
+      <PictureField
+        name={server.name}
+        picture={server.icon}
+        purpose="SERVER_ICON"
+        onChange={(fileId) => change(server.id, 'PUT', `${serverPath(server.id)}/icon`, { fileId })}
       />
-      <Field
-        label="Description"
-        name="description"
-        autoComplete="off"
-        hint="People see it before they accept an invitation."
-        defaultValue={server.description ?? ''}
-        error={form.errors['description']}
-      />
-    </Form>
+      <Form form={form} submit="Save changes">
+        <Field
+          label="Name"
+          name="name"
+          autoComplete="off"
+          defaultValue={server.name}
+          error={form.errors['name']}
+        />
+        <Field
+          label="Description"
+          name="description"
+          autoComplete="off"
+          hint="People see it before they accept an invitation."
+          defaultValue={server.description ?? ''}
+          error={form.errors['description']}
+        />
+      </Form>
+    </>
   );
 }
 

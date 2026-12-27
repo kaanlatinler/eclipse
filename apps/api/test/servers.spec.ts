@@ -72,6 +72,7 @@ describe('servers', () => {
     const calls: [Parameters<Person['send']>[0], string, object?][] = [
       ['get', path],
       ['patch', path, { name: 'x' }],
+      ['put', `${path}/icon`, { fileId: null }],
       ['post', `${path}/delete`, { currentPassword: PASSWORD }],
       ['post', `${path}/transfer`, { userId: idOf(outsider), currentPassword: PASSWORD }],
       ['post', `${path}/leave`],
@@ -117,6 +118,7 @@ describe('servers', () => {
     const [channel] = channels;
     const calls: [Parameters<Person['send']>[0], string, object?][] = [
       ['patch', path, { name: 'x' }],
+      ['put', `${path}/icon`, { fileId: null }],
       ['post', `${path}/delete`, { currentPassword: PASSWORD }],
       ['post', `${path}/transfer`, { userId: idOf(member), currentPassword: PASSWORD }],
       ['patch', `${path}/members/${idOf(other)}`, { nickname: 'x' }],
@@ -434,6 +436,7 @@ describe('servers', () => {
       expect(preview.body).toEqual({
         serverName: 'Umbra',
         description: null,
+        icon: null,
         memberCount: 1,
         serverId: null,
       });

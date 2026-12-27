@@ -148,7 +148,12 @@ export function PlaceView({ place, self, arriveAt, onOpenPlace, children, stage 
             placeId={placeId}
             beginning={place.beginning}
             timeline={timeline.data}
-            self={{ id: self.id, name: self.displayName, accentColor: self.accentColor }}
+            self={{
+              id: self.id,
+              name: self.displayName,
+              accentColor: self.accentColor,
+              avatar: self.avatar,
+            }}
             rights={rights}
             readUpTo={readUpTo}
             target={target}

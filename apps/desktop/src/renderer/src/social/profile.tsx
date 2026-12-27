@@ -57,11 +57,17 @@ function Profile({ userId }: { userId: string }) {
 }
 
 function Details({ user }: { user: User }) {
-  const { username, name, accentColor, presence, customStatus, bio } = user;
+  const { username, name, accentColor, avatar, presence, customStatus, bio } = user;
   return (
     <>
       <div className="flex items-center gap-4">
-        <Avatar name={name} color={accentColor} presence={presence} className="size-16 text-xl" />
+        <Avatar
+          name={name}
+          color={accentColor}
+          picture={avatar}
+          presence={presence}
+          className="size-16 text-xl"
+        />
         <div className="min-w-0">
           <p className="truncate select-text">@{username}</p>
           <p className="text-muted">{PRESENCE_LABELS[presence]}</p>

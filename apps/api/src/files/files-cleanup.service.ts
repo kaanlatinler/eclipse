@@ -5,7 +5,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service.js';
-import { FilesService } from './files.service.js';
+import { FilesService, UNUSED } from './files.service.js';
 import { StorageService } from './storage.service.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -13,8 +13,7 @@ const DAY_MS = 24 * HOUR_MS;
 const INTERVAL_MS = HOUR_MS / 4;
 
 /**
- * Removes files that nobody sent within a day, and those whose message went away with its
- * channel or server. Safe to run on several instances at once.
+ * Removes files that nobody used within a day, and those whose message, person or server is gone. Safe to run on several instances at once.
  */
 @Injectable()
 export class FilesCleanupService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -44,8 +43,7 @@ export class FilesCleanupService implements OnApplicationBootstrap, OnModuleDest
     for (;;) {
       const unused = await this.prisma.storedFile.findMany({
         where: {
-          purpose: 'ATTACHMENT',
-          attachment: null,
+          ...UNUSED,
           OR: [
             { createdAt: { lt: before } },
             { status: 'DISCARDED', createdAt: { lt: FilesService.uploadsEndedBefore() } },

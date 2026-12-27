@@ -3,18 +3,26 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode, type SelfUser, type updateProfileSchema } from '@eclipse/shared';
 import type { z } from 'zod';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import { FilesService } from '../files/files.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { withoutUndefined } from '../database/without-undefined.js';
 
-const PROFILE = { displayName: true, bio: true, accentColor: true, customStatus: true } as const;
+const PROFILE = {
+  displayName: true,
+  bio: true,
+  accentColor: true,
+  customStatus: true,
+  avatarFileId: true,
+} as const;
 
 @Injectable()
 export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly conversations: ConversationsService,
+    private readonly files: FilesService,
   ) {}
 
   async getSelf(userId: string, db: Prisma.TransactionClient = this.prisma): Promise<SelfUser> {
@@ -30,11 +38,13 @@ export class UsersService {
       },
     });
     if (!user.email || !user.profile) throw new Error(`User ${userId} is incomplete`);
+    const { avatarFileId: avatar, ...profile } = user.profile;
     return {
       id: user.id,
       username: user.username,
       email: user.email,
-      ...user.profile,
+      ...profile,
+      avatar,
       platformRole: user.platformRole,
       createdAt: user.createdAt.toISOString(),
     };
@@ -45,6 +55,18 @@ export class UsersService {
     changes: z.output<typeof updateProfileSchema>,
   ): Promise<SelfUser> {
     await this.prisma.userProfile.update({ where: { userId }, data: withoutUndefined(changes) });
+    return this.getSelf(userId);
+  }
+
+  async setAvatar(userId: string, fileId: string | null): Promise<SelfUser> {
+    const before = await this.prisma.$transaction(async (tx) => {
+      if (fileId) await this.files.claimPicture(userId, fileId, 'AVATAR', tx);
+      const [row] = await tx.$queryRaw<{ avatarFileId: string | null }[]>`
+        SELECT "avatarFileId" FROM "user_profiles" WHERE "userId" = ${userId}::uuid FOR UPDATE`;
+      await tx.userProfile.update({ where: { userId }, data: { avatarFileId: fileId } });
+      return row?.avatarFileId;
+    });
+    if (before) await this.files.discard([before]);
     return this.getSelf(userId);
   }
 

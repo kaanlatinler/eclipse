@@ -124,6 +124,7 @@ export class InvitationsService {
       serverName: server.name,
       description: server.description,
       memberCount,
+      icon: server.iconFileId,
       serverId: member ? serverId : null,
     };
   }

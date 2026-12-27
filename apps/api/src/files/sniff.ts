@@ -1,4 +1,4 @@
-import type { FileType } from '@eclipse/shared';
+import { type FileType, PICTURE } from '@eclipse/shared';
 
 /** How much of a file `contentMatches` looks at. */
 export const SNIFF_BYTES = 4096;
@@ -34,6 +34,17 @@ const SIGNATURES: Record<FileType, (head: Buffer) => boolean> = {
 /** Whether a file begins the way files of this type do. */
 export function contentMatches(type: string, head: Buffer): boolean {
   return Object.hasOwn(SIGNATURES, type) && SIGNATURES[type as FileType](head);
+}
+
+/** A PNG of exactly the size that pictures have. Its first block always says how large it is. */
+export function isPicture(head: Buffer): boolean {
+  return (
+    contentMatches(PICTURE.type, head) &&
+    head.length >= 24 &&
+    head.toString('latin1', 12, 16) === 'IHDR' &&
+    head.readUInt32BE(16) === PICTURE.pixels &&
+    head.readUInt32BE(20) === PICTURE.pixels
+  );
 }
 
 function isText(head: Buffer): boolean {

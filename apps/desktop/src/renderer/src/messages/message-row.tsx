@@ -94,7 +94,12 @@ export const MessageRow = memo(function MessageRow({
           {clock.format(new Date(createdAt))}
         </time>
       ) : (
-        <Avatar name={author.name} color={author.accentColor} className="col-start-1 size-10" />
+        <Avatar
+          name={author.name}
+          color={author.accentColor}
+          picture={author.avatar}
+          className="col-start-1 size-10"
+        />
       )}
       <div className="col-start-2 min-w-0">
         {!continues && (

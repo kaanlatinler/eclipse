@@ -9,6 +9,7 @@ import {
 } from '@eclipse/shared';
 import { Plus } from 'lucide-react';
 import { z } from 'zod';
+import { Avatar } from '../components/avatar.js';
 import { Button } from '../components/button.js';
 import { Dialog, OpenDialog } from '../components/dialog.js';
 import { Field } from '../components/field.js';
@@ -168,7 +169,7 @@ function Accept({
     const { serverId } = await api({ method: 'POST', path, schema: joinedServerSchema });
     await onDone(serverId);
   });
-  const { serverName, memberCount, description, serverId } = preview;
+  const { serverName, memberCount, description, serverId, icon } = preview;
   return (
     <Form
       form={form}
@@ -179,6 +180,7 @@ function Accept({
         </Button>
       }
     >
+      <Avatar name={serverName} picture={icon} className="size-14 text-lg" />
       <div>
         <p className="text-base font-semibold break-words">{serverName}</p>
         <p className="text-muted">{memberCount === 1 ? '1 member' : `${memberCount} members`}</p>

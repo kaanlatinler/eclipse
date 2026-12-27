@@ -198,6 +198,7 @@ function present({ userId, nickname, joinedAt, roles, user }: Row): Member {
     nickname,
     bio: profile?.bio ?? null,
     accentColor: profile?.accentColor ?? null,
+    avatar: profile?.avatarFileId ?? null,
     customStatus: profile?.customStatus ?? null,
     roleIds: roles.map(({ roleId }) => roleId),
     joinedAt: joinedAt.toISOString(),

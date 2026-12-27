@@ -5,6 +5,8 @@ import {
   type createFileSchema,
   ErrorCode,
   type fileUrlSchema,
+  PICTURE,
+  type pictureUrlsSchema,
   typeOfName,
   type uploadSchema,
 } from '@eclipse/shared';
@@ -17,13 +19,18 @@ import type { Prisma, StoredFile } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { placeOf, PlacesService } from '../places/places.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
-import { contentMatches, SNIFF_BYTES } from './sniff.js';
+import { contentMatches, isPicture, SNIFF_BYTES } from './sniff.js';
 import { DOWNLOAD_URL_SECONDS, StorageService, UPLOAD_URL_SECONDS } from './storage.service.js';
 
 const MB = 1024 * 1024;
 const DECLARE = { name: 'file-declare', burst: 30, everyMs: 3_000 };
 const COMPLETE = { name: 'file-complete', burst: 30, everyMs: 2_000 };
 const DOWNLOAD = { name: 'file-download', burst: 300, everyMs: 100 };
+
+const PICTURES = { name: 'picture-urls', burst: 60, everyMs: 500 };
+const PICTURE_URL_SECONDS = 60 * 60;
+/** Belongs to nothing. */
+export const UNUSED = { attachment: null, avatarOf: null, iconOf: null } as const;
 
 type Db = Prisma.TransactionClient;
 
@@ -49,11 +56,14 @@ export class FilesService {
 
   async declare(
     userId: string,
-    { name, size, width, height }: z.output<typeof createFileSchema>,
+    { purpose, name, size, width, height }: z.output<typeof createFileSchema>,
   ): Promise<z.output<typeof uploadSchema>> {
     await this.throttle.pace(DECLARE, userId);
     const type = typeOfName(name);
     if (!type) throw new Error('A file name passed validation without a type');
+    if (purpose !== 'ATTACHMENT' && (type !== PICTURE.type || size > PICTURE.maxBytes)) {
+      throw rejected('A picture has to be a small PNG file');
+    }
     if (size > this.env.MAX_FILE_MB * MB) {
       throw new ApiError(
         HttpStatus.PAYLOAD_TOO_LARGE,
@@ -79,7 +89,7 @@ export class FilesService {
       return tx.storedFile.create({
         data: {
           ownerId: userId,
-          purpose: 'ATTACHMENT',
+          purpose,
           storageKey: `uploads/${randomUUID()}`,
           originalName: name,
           mimeType: type,
@@ -109,7 +119,8 @@ export class FilesService {
         throw rejected('The file has not been uploaded');
       }
       const { head, size } = await this.storage.peek(storageKey, SNIFF_BYTES);
-      if (size !== file.sizeBytes || !contentMatches(file.mimeType, head)) {
+      const fits = file.purpose === 'ATTACHMENT' || isPicture(head);
+      if (size !== file.sizeBytes || !contentMatches(file.mimeType, head) || !fits) {
         await this.discard([id]);
         throw rejected('The content of this file does not match its name');
       }
@@ -148,6 +159,42 @@ export class FilesService {
     return { url: await this.storage.signDownload(storageKey, mimeType, originalName), expiresAt };
   }
 
+  /**
+   * Of people and servers. Whoever knows the ID has seen the person or server it belongs to, and
+   * pictures are shown to everybody who can see those.
+   */
+  async pictures(userId: string, ids: string[]): Promise<z.output<typeof pictureUrlsSchema>> {
+    await this.throttle.pace(PICTURES, userId);
+    const files = await this.prisma.storedFile.findMany({
+      where: {
+        id: { in: ids },
+        status: 'READY',
+        OR: [{ avatarOf: { isNot: null } }, { iconOf: { isNot: null } }],
+      },
+    });
+    const urls = await Promise.all(
+      files.map(async ({ id, storageKey, mimeType }) => [
+        id,
+        await this.storage.signDownload(storageKey, mimeType, 'picture.png', PICTURE_URL_SECONDS),
+      ]),
+    );
+    return { urls: Object.fromEntries(urls) as Record<string, string> };
+  }
+
+  /** Locks a picture that somebody is about to use. It must be their own, checked, and unused. */
+  async claimPicture(
+    userId: string,
+    id: string,
+    purpose: 'AVATAR' | 'SERVER_ICON',
+    tx: Db,
+  ): Promise<void> {
+    await lockFiles([id], tx);
+    const where = { id, ownerId: userId, purpose, status: 'READY', ...UNUSED } as const;
+    if ((await tx.storedFile.count({ where })) === 0) {
+      throw rejected('This picture is no longer there. Choose it again.');
+    }
+  }
+
   /** Takes back a file that has not been sent. */
   async remove(userId: string, id: string): Promise<void> {
     await this.owned(userId, id);
@@ -171,7 +218,7 @@ export class FilesService {
   }
 
   /**
-   * Deletes the files that belong to no message, and says how many. They are marked first, so
+   * Deletes the files that belong to no message, person or server, and says how many. They are marked first, so
    * nothing can use them any more, and if storage fails the next cleanup tries again. The row
    * stays until the upload URL has ended: until then somebody could fill the space again.
    */
@@ -179,7 +226,7 @@ export class FilesService {
     const files = await this.prisma.$transaction(async (tx) => {
       await lockFiles(ids, tx);
       const unused = await tx.storedFile.findMany({
-        where: { id: { in: ids }, purpose: 'ATTACHMENT', attachment: null },
+        where: { id: { in: ids }, ...UNUSED },
       });
       await tx.storedFile.updateMany({
         where: { id: { in: unused.map(({ id }) => id) } },

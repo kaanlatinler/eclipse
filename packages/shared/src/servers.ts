@@ -38,7 +38,11 @@ export const transferServerSchema = z.object({
   currentPassword: z.string().min(1, 'Enter your password').max(128),
 });
 
-export const serverSummarySchema = z.object({ id: idSchema, name: z.string() });
+export const serverSummarySchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  icon: idSchema.nullable(),
+});
 export type ServerSummary = z.infer<typeof serverSummarySchema>;
 export const serverListSchema = z.object({ servers: z.array(serverSummarySchema) });
 
@@ -143,6 +147,7 @@ export const serverSchema = z.object({
   id: idSchema,
   name: z.string(),
   description: z.string().nullable(),
+  icon: idSchema.nullable(),
   ownerId: idSchema,
   /** What the caller may do in the server as a whole. */
   permissions: z.array(permissionSchema),
@@ -163,6 +168,7 @@ export const memberSchema = z.object({
   nickname: z.string().nullable(),
   bio: z.string().nullable(),
   accentColor: z.string().nullable(),
+  avatar: idSchema.nullable(),
   customStatus: z.string().nullable(),
   /** Without the role that every member has. */
   roleIds: z.array(idSchema),
@@ -225,6 +231,7 @@ export const invitationPreviewSchema = z.object({
   serverName: z.string(),
   description: z.string().nullable(),
   memberCount: z.number(),
+  icon: idSchema.nullable(),
   /** Set when the caller is already a member. */
   serverId: idSchema.nullable(),
 });

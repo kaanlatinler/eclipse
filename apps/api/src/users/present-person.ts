@@ -5,7 +5,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 export const PERSON = {
   id: true,
   username: true,
-  profile: { select: { displayName: true, accentColor: true } },
+  profile: { select: { displayName: true, accentColor: true, avatarFileId: true } },
 } satisfies Prisma.UserSelect;
 export type StoredPerson = Prisma.UserGetPayload<{ select: typeof PERSON }>;
 
@@ -15,5 +15,6 @@ export function presentPerson({ id, username, profile }: StoredPerson, nickname?
     username,
     name: nickname ?? profile?.displayName ?? username,
     accentColor: profile?.accentColor ?? null,
+    avatar: profile?.avatarFileId ?? null,
   };
 }

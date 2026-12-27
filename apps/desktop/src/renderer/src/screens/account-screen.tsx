@@ -19,6 +19,7 @@ import { Button } from '../components/button.js';
 import { Dialog, DialogClose } from '../components/dialog.js';
 import { Field } from '../components/field.js';
 import { Form } from '../components/form.js';
+import { PictureField } from '../components/picture-field.js';
 import { Section } from '../components/section.js';
 import { api, setSelf, updateSelf } from '../lib/api.js';
 import { useForm } from '../lib/use-form.js';
@@ -66,6 +67,23 @@ export function AccountScreen({ self, info }: AccountScreenProps) {
           </p>
         )}
         <Section title="Profile">
+          <PictureField
+            name={self.displayName}
+            color={self.accentColor}
+            picture={self.avatar}
+            purpose="AVATAR"
+            onChange={async (fileId) => {
+              const body = { fileId };
+              updateSelf(
+                await api({
+                  method: 'PUT',
+                  path: '/users/me/avatar',
+                  body,
+                  schema: selfUserSchema,
+                }),
+              );
+            }}
+          />
           <Profile self={self} />
         </Section>
         <Preferences />

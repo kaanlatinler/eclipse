@@ -34,7 +34,11 @@ export function typeOfName(name: string): FileType | null {
 
 const pixels = z.number().int().min(1).max(20_000).nullable();
 
+/** Pictures of people and servers. All of them have this size, so none can surprise a viewer. */
+export const PICTURE = { type: 'image/png', pixels: 256, maxBytes: 300 * 1024 } as const;
+
 export const createFileSchema = z.object({
+  purpose: z.enum(['ATTACHMENT', 'AVATAR', 'SERVER_ICON']).default('ATTACHMENT'),
   name: z
     .string()
     .trim()
@@ -64,5 +68,11 @@ export const attachmentSchema = z.object({
   height: z.number().nullable(),
 });
 export type Attachment = z.infer<typeof attachmentSchema>;
+
+/** Null takes the picture away. */
+export const setPictureSchema = z.object({ fileId: idSchema.nullable() });
+export const pictureQuerySchema = z.object({ ids: z.array(idSchema).min(1).max(100) });
+/** Those that are the picture of somebody or something now. */
+export const pictureUrlsSchema = z.object({ urls: z.record(idSchema, z.url()) });
 
 export const fileUrlSchema = z.object({ url: z.url(), expiresAt: z.iso.datetime() });

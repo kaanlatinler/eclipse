@@ -293,11 +293,19 @@ function useMentionSearch(
   };
 }
 
-const toPerson = ({ userId, username, displayName, nickname, accentColor }: Member): Person => ({
+const toPerson = ({
+  userId,
+  username,
+  displayName,
+  nickname,
+  accentColor,
+  avatar,
+}: Member): Person => ({
   id: userId,
   username,
   name: nickname ?? displayName,
   accentColor,
+  avatar,
 });
 
 function Suggestions({
@@ -313,7 +321,7 @@ function Suggestions({
       aria-label="People to mention"
       className="bg-raised border-line absolute bottom-full left-5 z-10 mb-2 w-72 rounded-xl border p-1.5 shadow-2xl"
     >
-      {options.map(({ id, username, name, accentColor }, position) => (
+      {options.map(({ id, username, name, accentColor, avatar }, position) => (
         <li
           key={id}
           id={`${listId}-${position}`}
@@ -329,7 +337,12 @@ function Suggestions({
             position === index && 'bg-line',
           )}
         >
-          <Avatar name={name} color={accentColor} className="bg-penumbra size-7 text-xs" />
+          <Avatar
+            name={name}
+            color={accentColor}
+            picture={avatar}
+            className="bg-penumbra size-7 text-xs"
+          />
           <span className="truncate font-medium">{name}</span>
           <span className="text-muted truncate text-xs">@{username}</span>
         </li>
