@@ -2,11 +2,12 @@
 
 Desktop platform for communities: text, voice, video and screen sharing on Windows, macOS and Linux.
 
-Eclipse is under active development and is not ready for use. [docs/STATUS.md](docs/STATUS.md) says what works today.
+The first version is built and has not run in public yet. [docs/STATUS.md](docs/STATUS.md) says what works, what was tested, and what is missing for a release.
 
 | Read | For |
 | --- | --- |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Setup, commands, tests |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Running it in production, backups, releases |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the system fits together, and why |
 | [docs/SECURITY.md](docs/SECURITY.md) | Trust boundaries, threat model, security controls |
 | [docs/DATABASE.md](docs/DATABASE.md) | Data model and integrity rules |

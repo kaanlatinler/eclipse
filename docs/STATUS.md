@@ -1,6 +1,6 @@
 # Status
 
-**Current phase: 9, tests on every system, speed, and a security review of the whole. The production release comes next.**
+**Current phase: 10, the production release. Everything is built. What is missing for opening it to people is under “Ready for release?”.**
 
 A feature is marked done only after a test has exercised it, not when its code exists.
 
@@ -15,8 +15,8 @@ A feature is marked done only after a test has exercised it, not when its code e
 | 6 | Voice, video, group calls, screen sharing, tested with several real clients | Done |
 | 7 | Complete desktop interface and native integration | Done |
 | 8 | Reports, moderation, administration | Done |
-| 9 | Full test suite, security review, profiling, platform checks | In review |
-| 10 | Production Compose, installers, updates, backup and restore drill | Next |
+| 9 | Full test suite, security review, profiling, platform checks | Done |
+| 10 | Production Compose, installers, updates, backup and restore drill | In review |
 
 From phase 2 on, each phase ships its own screens, so the app is usable end to end throughout. Phase 7 completes and polishes them.
 
@@ -24,8 +24,31 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 
 | What | When |
 | --- | --- |
-| Domain name, server, SMTP account, S3 bucket | Phase 10 |
-| Windows code-signing certificate, Apple Developer account | Phase 10. Without them installers build but are unsigned, and macOS auto-update does not work |
+| Domain name, server, SMTP account, S3 bucket | To put it online. [DEPLOYMENT.md](DEPLOYMENT.md) says what each has to be like |
+| Windows code-signing certificate, Apple Developer account | Before strangers install it. Without them installers build but are unsigned, and macOS auto-update does not work |
+
+## Ready for release?
+
+Ready for a first server and a small circle of people who know what they are trying. Not yet for the public. No critical or high security problem is known. Nobody outside of this project has reviewed it, and this is no certification.
+
+| What was asked for | State | What stands behind it |
+| --- | --- | --- |
+| Accounts, servers, channels, permissions, messages, files, friends, calls, moderation | Works | API and desktop tests, listed below |
+| Several real people and apps at once | Works | Up to four running apps on one machine. Not yet over the internet |
+| Windows, macOS, Linux | Works in CI | All tests run on the three systems. Real cameras, microphones and screens are untested |
+| Installers | Built, unsigned | Need the two certificates |
+| Updates | Tried on Linux | Windows and macOS need a signed build to try |
+| Production setup | Works on one machine | With TLS, a certificate from a test authority and its renewal, mail and storage over TLS. Not yet on a public server |
+| Backup and recovery | Works | A backup restored into place, and checked without touching anything. CI repeats it |
+| Load | Measured for 20,000 accounts and 300 connections | More is an estimate |
+
+Before opening it to the public:
+
+1. Put it on a server and go through “Is it working?” in [MEDIA-DEPLOYMENT.md](MEDIA-DEPLOYMENT.md) with two real people on different networks.
+2. Sign the installers, install each on a real computer, and let it update once.
+3. Restore a backup on another host.
+4. Write terms of use and a privacy notice. The app keeps email addresses, client addresses of sessions, and messages.
+5. Have somebody independent test the security.
 
 ## Tested so far
 
@@ -51,7 +74,7 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Four people in four running apps: reporting a message to the moderators and past them, handling both, a notification of the deleted message, suspending somebody who is out at once, and deleting a server. The command that makes somebody an administrator.
 - Updating, by hand on Linux: an installed AppImage found the next version on a local server, loaded it, replaced itself and started again.
 - Windows and macOS: all tests and building the installers run there in CI. Nobody has installed the app there by hand yet, and the installers are unsigned. The deb is built but not installed anywhere.
-
+- The production setup on one machine, with the real app built for it: signing up by mail, a server, a message with a file, a voice channel, and somebody whose app was killed. Getting and renewing the certificate, with calls coming back. A backup, checking it, and restoring it. `check` notices a stopped service and a certificate that is about to end.
 - Under load, on one machine with 20,000 people and 2.3 million messages: every list and search, sending, 300 connections at once, and deleting a server with half a million messages. The numbers are in [ARCHITECTURE.md](ARCHITECTURE.md). In the app: scrolling through thousands of messages without growing or jumping.
 - One person asking for too much at once, searching too often, and an API instance that stops while it looks at a voice room.
 

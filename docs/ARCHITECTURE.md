@@ -133,7 +133,7 @@ LiveKit nodes share Redis and scale horizontally. One room lives on one node. [M
 
 ## Deployment
 
-One host runs Nginx, API, PostgreSQL, Redis and LiveKit with Docker Compose. Only Nginx (443) and the LiveKit media and TURN ports are public. To grow: add API instances, move PostgreSQL and Redis to managed services, then add LiveKit nodes.
+One host runs Nginx, API, PostgreSQL, Redis and LiveKit with Docker Compose. Only Nginx (443, and 80 for certificates) and the LiveKit media and TURN ports are public. [DEPLOYMENT.md](DEPLOYMENT.md) says how. PostgreSQL is in a network without a way out. The API reaches LiveKit through Nginx, because LiveKit listens inside only for the host itself. The image of the API brings the migrations, so both are always of one version. Database backups are whole dumps, so up to a day can be lost. Point-in-time recovery comes with a managed PostgreSQL. To grow: add API instances, move PostgreSQL and Redis to managed services, then add LiveKit nodes.
 
 An instance that stops first finishes looking at the voice rooms it has begun with and tells what it found. What is in its list for later, another instance or its next start takes up.
 

@@ -1,5 +1,5 @@
-# Production. docs/MEDIA-DEPLOYMENT.md explains it. Replace every example.com.
-# Not in this file: LIVEKIT_KEYS="<key>: <secret>", REDIS_PASSWORD,
+# Production. docs/MEDIA-DEPLOYMENT.md explains it.
+# Not in this file: LIVEKIT_KEYS="<key>: <secret>", REDIS_PASSWORD, LIVEKIT_TURN_DOMAIN,
 # LIVEKIT_TURN_CERT and LIVEKIT_TURN_KEY come from the environment.
 
 # Signaling and the API of LiveKit, without TLS. Only the reverse proxy may reach it.
@@ -20,9 +20,8 @@ rtc:
 # their own that ends after minutes, so this is no open relay.
 turn:
   enabled: true
-  domain: turn.example.com
   udp_port: 3478
-  # LiveKit always tells clients to come to port 443. Nginx passes on what is meant for `domain`,
+  # LiveKit always tells clients to come to port 443. Nginx passes on what is meant for that name,
   # with a line in front that says who it is from.
   tls_port: 5349
   proxy_protocol: true
