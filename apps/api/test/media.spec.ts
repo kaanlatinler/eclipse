@@ -52,11 +52,14 @@ afterAll(async () => {
   await app.close();
 });
 
-/** LiveKit takes about two seconds to be asked, unless its webhook arrives first. */
+/**
+ * LiveKit takes up to three seconds to be asked, because its webhook does not reach this test. The
+ * steps are long enough not to run into the limits for reading.
+ */
 async function eventually(condition: () => boolean | Promise<boolean>, what: string) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 40; attempt++) {
     if (await condition()) return;
-    await sleep(100);
+    await sleep(250);
   }
   throw new Error(`Waited 10 seconds: ${what}`);
 }
@@ -109,6 +112,13 @@ describe('voice channels', () => {
   };
   /** What the webhook of LiveKit brings about. It does not know the port of this test. */
   const look = ({ id }: Channel) => app.get(RoomStore).lookAt(`channel:${id}`);
+  /** LiveKit itself may take a moment to notice, so one look may be too early. */
+  const isEmpty = (person: Person, serverId: string, channel: Channel) =>
+    eventually(async () => {
+      await look(channel);
+      await sleep(400);
+      return (await inside(person, serverId)).length === 0;
+    }, 'somebody is still listed');
   async function voiceServer(body: object = {}) {
     const server = await createServer(app);
     const channel: Channel = await server.addChannel({ type: 'VOICE', name: 'lounge', ...body });
@@ -211,13 +221,17 @@ describe('voice channels', () => {
     const { owner, addMember, path, voice, channel, id } = await voiceServer();
     const member = await addMember();
     const given = await ticket(member, voice);
-    const room = await connect(given);
+    const connection = await connect(given);
     await eventually(async () => (await inside(owner, id)).length === 1, 'the member is missing');
-    await room.disconnect();
-    await look(channel);
-    await eventually(async () => (await inside(owner, id)).length === 0, 'still listed');
+    await connection.disconnect();
+    await isEmpty(owner, id, channel);
     await owner.send('delete', `${path}/members/${idOf(member)}`).expect(204);
-    await sleep(500);
+    // The API looks once a second. Whoever is faster gets in, and is taken out again by that look.
+    const room = `channel:${channel.id}` as const;
+    await eventually(
+      async () => (await app.get(RoomStore).passes(room)).length === 0,
+      'the token is still good',
+    );
     await expect(connect(given)).rejects.toThrow();
   });
 
@@ -242,14 +256,14 @@ describe('voice channels', () => {
     const first = await connect(given);
     await eventually(async () => (await inside(owner, id)).length === 1, 'the member is missing');
     await first.disconnect();
-    await look(channel);
-    // Not by asking for tickets: only a few of those are given in a row.
-    await eventually(async () => (await inside(owner, id)).length === 0, 'it is still full');
+    await isEmpty(owner, id, channel);
     const second = await enter(owner, voice);
     await eventually(async () => (await inside(owner, id)).length === 1, 'the owner is missing');
     const back = await connect(given);
-    await look(channel);
-    await eventually(() => !back.isConnected, 'there are two');
+    await eventually(async () => {
+      await look(channel);
+      return !back.isConnected;
+    }, 'there are two');
     expect(second.isConnected).toBe(true);
   });
 
