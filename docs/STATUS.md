@@ -1,6 +1,6 @@
 # Status
 
-**Current phase: 4, messaging. People in a server write to each other in real time, with replies, reactions, mentions, files, pins and search. Direct messages and friends come next.**
+**Current phase: 5, friends. People find each other, write directly and in groups, choose who may reach them, and are notified. Voice and video come next.**
 
 A feature is marked done only after a test has exercised it, not when its code exists.
 
@@ -10,9 +10,9 @@ A feature is marked done only after a test has exercised it, not when its code e
 | 1 | Monorepo. API, desktop, PostgreSQL, Redis, storage and LiveKit start. CI runs | Done |
 | 2 | Accounts: register, verify, login, rotation, reset, sessions, security tests | Done |
 | 3 | Profiles, servers, members, roles, permissions, invitations, channels | Done |
-| 4 | Messages: real time, edits, replies, reactions, attachments, unread, search | In review |
-| 5 | Friends, blocks, direct and group conversations, notifications | Next |
-| 6 | Voice, video, group calls, screen sharing, tested with several real clients | |
+| 4 | Messages: real time, edits, replies, reactions, attachments, unread, search | Done |
+| 5 | Friends, blocks, direct and group conversations, notifications | In review |
+| 6 | Voice, video, group calls, screen sharing, tested with several real clients | Next |
 | 7 | Complete desktop interface and native integration | |
 | 8 | Reports, moderation, administration | |
 | 9 | Full test suite, security review, profiling, platform checks | |
@@ -39,6 +39,9 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Messages, over two API instances: who receives what, access taken away and given while connected, session end and token expiry of connections, a lost Redis, too many connections, repeated sending, paging, editing, deletion, reactions, pins, mentions, unread counts, search, flooding.
 - Files: type, size and quota limits, disguised content, an upload URL used twice, access through the message, cleanup. Link previews: private and special addresses, redirects, endless pages, pages made to be slow, silent name servers.
 - A conversation between two running apps: typing, answers, files, unread marks, history, search, a lost connection, a channel that is hidden while open.
+- Friends, privacy and blocks: each way of contact in both directions, concurrent requests, equal answers for a block, a setting and nobody. Presence over several devices and two API instances.
+- Conversations: every endpoint as an outsider, groups through joining, removal and a last person leaving, deleted accounts. Notifications: levels, reading, and that they go when the message or the access goes.
+- Three people in three running apps: requests, being away, direct and group messages, notifications of the operating system with and without text, an invitation, a block.
 - Not yet run on Windows or macOS.
 
 ## Known limitations
@@ -49,6 +52,7 @@ From phase 2 on, each phase ships its own screens, so the app is usable end to e
 - Search finds whole words, not parts of them.
 - Reporting a message comes with phase 8, where somebody can act on the report.
 - A link preview is lost if the API stops in the seconds before it is ready.
-- Server icons, avatars and profile privacy settings are not built yet.
+- Server icons and avatars are not built yet.
+- Somebody whose connection crashes is shown as online for up to 75 seconds, and in lists that are already open until those are read again.
 - Passwords are not checked against lists of leaked ones, and there is no second factor.
 - An email is lost if the API stops in the seconds before it is delivered. Asking for another code solves it.

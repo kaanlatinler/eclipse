@@ -34,13 +34,14 @@ The application must keep one rule itself: a server's owner is one of its member
 
 Operations that depend on roles, membership or ownership start with `SELECT … FOR UPDATE` on the server row. Changes in one server happen one after another, and two concurrent edits cannot combine into an escalation. Messages do not take this lock.
 
-The order is always server, then user. Deleting an account locks all of the person's servers first.
+Anything between people locks their user rows in the order of the IDs, so a block and a request at the same moment cannot both win. The order is always server, then user. Deleting an account locks all of the person's servers first.
 
 ## Deletion
 
 | Deleted | Result |
 | --- | --- |
-| Account | The row stays as a tombstone: email, password, profile, devices and sessions are erased and the username is replaced. Messages keep an author shown as "Deleted user". Owned servers must be transferred or deleted first |
+| Account | The row stays as a tombstone: email, password, profile, devices and sessions are erased and the username is replaced. Messages keep an author shown as "Deleted user". Owned servers must be transferred or deleted first. Groups go on with another owner |
+| The last person leaves a group | The conversation and everything in it |
 | Server | Everything in it, by cascade. Its files belong to no message then, and the hourly cleanup removes them |
 | Channel | Its messages, by cascade |
 | Category | Its channels move to the top level |

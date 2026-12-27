@@ -42,17 +42,19 @@ docs/
 
 ## Backend modules
 
-Each module owns its tables. Another module reads or writes them only through the owner's exported service. There is one exception: `PermissionService` reads `servers`, `members` and `channels` itself, because every module depends on it and it must see one consistent state.
+Each module owns its tables. Another module reads or writes them only through the owner's exported service. There are two exceptions, because every module depends on them and they must see one consistent state: `PermissionService` reads `servers`, `members` and `channels` itself, and `SocialPolicy` reads whether two people share a server.
 
 | Module | Owns |
 | --- | --- |
 | `auth` | Credentials, sessions, refresh tokens, devices, emailed codes. Also owns the credential and status columns of `users` |
-| `users` | Users, profiles, settings, search |
-| `social` | Friend requests, friendships, blocks, and the one `SocialPolicy` that decides who may contact whom |
+| `users` | Users and profiles |
+| `social` | Settings, friend requests, friendships, blocks, and the one `SocialPolicy` that decides who may contact whom and who sees what of a person |
+| `presence` | Who is connected, idle or away. Only in Redis |
 | `servers` | Servers, members, bans, invitations |
 | `permissions` | Roles, role permissions, channel overrides, and `PermissionService` |
 | `channels` | Channels, categories, ordering |
 | `messaging` | Messages, reactions, pins, mentions, read state, link previews, for channels and conversations |
+| `places` | No tables. Finds a channel or conversation for somebody, with what they may do there |
 | `conversations` | Direct and group conversations and their members |
 | `files` | Upload lifecycle, signed URLs, quotas |
 | `media` | LiveKit tokens, voice state, calls, webhooks |
@@ -86,14 +88,15 @@ Domain modules never use Socket.IO directly. They call `RealtimePublisher` after
 
 One Socket.IO connection per client, authenticated in the handshake with the access token.
 
-Rooms: `user:<id>`, `server:<id>`, `channel:<id>`, `conversation:<id>`.
+Rooms: `user:<id>`, `server:<id>`, `channel:<id>`. A conversation has no room: it has at most ten people, so its events go to the people who are in it at that moment, and nobody can be left in a room by mistake.
 
 - Only the server puts a socket in a room, after `PermissionService` or conversation membership allows it. Clients never name a room to join.
 - `server:<id>` carries only what every member may see. Anything about a channel goes to `channel:<id>`.
 - When a server changes in any way, every instance works out the rooms of its connected members again before it announces the change. `PermissionService.change` triggers this after each commit, so no caller can forget it. If the new rooms cannot be worked out, those people are disconnected and start over. The same happens on the other instances if Redis was gone while a change was announced, and every connection is checked from scratch each time it is extended, about every ten minutes.
+- Presence is a set of connections in Redis, each with an expiry that a beat every 30 seconds extends, so a crash leaves no ghosts. It is combined with what the person chose, and only the combination goes out, to friends and people in shared conversations who may see it.
 - When a session ends, every instance checks the connections of that person and hangs up on those whose session is over. A connection also ends with its access token unless the client sends a newer one.
 - Messages are created over REST and announced over the socket. After a reconnect the client fetches the newest page and joins it with what it has, so a missed event is recovered and not lost.
-- Messages of one channel are stored one after another. IDs grow with time, so whoever has read up to an ID has not missed a smaller one.
+- Messages of one place are stored one after another. IDs grow with time, so whoever has read up to an ID has not missed a smaller one.
 
 ## Media
 

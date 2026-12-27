@@ -58,7 +58,14 @@ Escalation rules, checked inside the transaction that makes the change:
 
 An ID the caller may not see returns 404, the same as one that does not exist.
 
-`SocialPolicy` decides contact between two people and is used by every path: friend requests, direct messages, group invitations, server invitations, call invitations and mentions. A block cuts all of them, in both directions.
+`SocialPolicy` decides contact between two people and what one sees of the other. Every path uses it: friend requests, conversations, groups, server invitations and mentions, and calls from phase 6 on. A block cuts all of them, in both directions.
+
+- In a conversation of two, a block ends writing, editing, reacting, pinning and typing. Both can still read what they have, and delete their own messages.
+- Two people who blocked each other can stay in the same server or group, where neither is notified of the other, and the app folds the messages away. Nobody can put them into a group together.
+- A refusal says the same for a block, a privacy setting and an account that does not exist, so nobody learns which it was.
+- Each person decides who can ask for friendship, start a conversation, see their presence and see their profile: everyone, people from shared servers, friends or nobody. Whoever is invisible looks offline everywhere.
+- Notifications hold no text. The beginning of a message is read when somebody asks for the list, and only if they can still see it. Conversations create no notifications at all, only unread counts.
+- Whoever is added to a group sees its history. The app says so before.
 
 Platform administrators are a separate flag, set only from the server's command line. Their endpoints require it on every call and every action is logged.
 
@@ -81,6 +88,7 @@ Only `http` and `https` on ports 80 and 443. Every address of the host must be p
 - The Content Security Policy allows scripts only from the app, and connections only to the configured API, LiveKit and storage hosts.
 - Navigation and new windows are denied. External `https`, `http` and `mailto` links open in the system browser after a check.
 - Permission requests are denied except camera, microphone, notifications, fullscreen and clipboard writes from the app's own origin.
+- Notifications of the operating system go through one IPC call with a length limit. They show text only if the person allows it, and none in “Do not disturb”.
 - Files are saved through one IPC call that accepts only URLs of the configured bucket.
 - Screen sharing: the main process lists sources and remembers what it offered. It accepts only an ID from that list, once.
 - Message content is rendered as React nodes from a parser. `dangerouslySetInnerHTML` is banned by lint.
@@ -97,6 +105,7 @@ Only `http` and `https` on ports 80 and 443. Every address of the host must be p
 | Session fixation | A session ID is created only at login | Client-supplied IDs are ignored |
 | Brute force | Throttling per IP and account | Counter and delay tests |
 | Socket bypass, private channel leaks | Server-chosen rooms, recomputed on change | An outsider socket receives nothing. A removed member receives nothing afterwards |
+| Contact in spite of a block | `SocialPolicy` on every path | Each path in both directions: requests, messages, edits, reactions, groups, invitations, mentions |
 | XSS | No raw HTML, strict CSP | Payload corpus in end-to-end tests |
 | CSRF | No ambient credentials, strict origins | Foreign origin and cookie-only requests fail |
 | SQL injection | Prisma parameters, tagged raw SQL only | Payload corpus on search |
