@@ -13,4 +13,5 @@ The first version is built and has not run in public yet. [docs/STATUS.md](docs/
 | [docs/DATABASE.md](docs/DATABASE.md) | Data model and integrity rules |
 | [docs/API.md](docs/API.md) | REST endpoints and real-time events |
 | [docs/AGENT-OWNERSHIP.md](docs/AGENT-OWNERSHIP.md) | Who owns which files during the build |
+| [website/README.md](website/README.md) | The product website, a project of its own |
 | [docs/STATUS.md](docs/STATUS.md) | Roadmap, current phase, known limitations |

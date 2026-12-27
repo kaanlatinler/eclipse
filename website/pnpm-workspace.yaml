@@ -1,0 +1,8 @@
+# The website is a project of its own, so that nothing in it can change the app or its lockfile.
+packages: []
+
+# A release must be public for three days before it can be installed.
+minimumReleaseAge: 4320
+ignoredBuiltDependencies:
+  - sharp
+savePrefix: ''

@@ -4,7 +4,8 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/dist', '**/out', '**/release', '**/coverage', '**/generated'] },
+  // The website is a project of its own, with its own rules.
+  { ignores: ['**/dist', '**/out', '**/release', '**/coverage', '**/generated', 'website'] },
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],

@@ -78,6 +78,16 @@ Before opening it to the public:
 - Under load, on one machine with 20,000 people and 2.3 million messages: every list and search, sending, 300 connections at once, and deleting a server with half a million messages. The numbers are in [ARCHITECTURE.md](ARCHITECTURE.md). In the app: scrolling through thousands of messages without growing or jumping.
 - One person asking for too much at once, searching too often, and an API instance that stops while it looks at a voice room.
 
+- The website in `website/`, in Chromium: every page and link, seven widths from 320 to 2560, automated accessibility checks, keyboard, mobile menu, search, reduced motion, without JavaScript, and with a sample release. Its files behind a real Nginx.
+
+## Website
+
+Built, in `website/`, and online at https://eclipsechat.oriondevelopment.com.tr since 2026-12-27. [Its README](../website/README.md) says how to change and publish it. Missing from the project owner:
+
+- A support email, and an invitation to an official server.
+- Everything that `website/src/config/legal.ts` leaves empty, and a lawyer who reads both texts. Until then both pages say that they are drafts.
+- A published release. Until then the website offers no download.
+
 ## Known limitations
 
 - End-to-end encryption is not planned for the first version. The server can read messages.
