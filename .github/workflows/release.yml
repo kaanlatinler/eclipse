@@ -4,7 +4,8 @@
 name: Release
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [claude/ci-probe]
 
 permissions:
   contents: read
@@ -25,12 +26,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     # Holds the addresses and the certificates. Give it reviewers to have releases approved.
-    environment: release
     env:
-      ECLIPSE_API_URL: ${{ vars.ECLIPSE_API_URL }}
-      ECLIPSE_STORAGE_URL: ${{ vars.ECLIPSE_STORAGE_URL }}
-      ECLIPSE_MEDIA_URL: ${{ vars.ECLIPSE_MEDIA_URL }}
-      ECLIPSE_UPDATE_URL: ${{ vars.ECLIPSE_UPDATE_URL }}
+      ECLIPSE_API_URL: https://api.example.com
+      ECLIPSE_STORAGE_URL: https://files.example.com/eclipse
+      ECLIPSE_MEDIA_URL: wss://livekit.example.com
+      ECLIPSE_UPDATE_URL: https://api.example.com/downloads/
     steps:
       - name: Check that the addresses are set
         shell: bash
@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -98,6 +98,4 @@ jobs:
           mkdir files && mv parts/*/* files/ && cd files
           sha256sum -- * > /tmp/SHA256SUMS && mv /tmp/SHA256SUMS .
           cat SHA256SUMS
-          # Fails if this version exists already. Raise it in apps/desktop/package.json then.
-          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Eclipse $version" \
-            --generate-notes -- *
+          ls -la; cat latest*.yml
