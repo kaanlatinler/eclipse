@@ -22,7 +22,7 @@ export function EditBox({ message, onDone }: { message: Message; onDone: () => v
         body: { content },
       }),
     onSuccess: (edited) => {
-      changeTimeline(message.channelId, (timeline) => update(timeline, edited));
+      changeTimeline(message.placeId, (timeline) => update(timeline, edited));
       onDone();
     },
   });

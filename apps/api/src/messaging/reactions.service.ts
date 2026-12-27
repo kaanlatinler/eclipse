@@ -2,12 +2,8 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode, type Message } from '@eclipse/shared';
 import { PrismaService } from '../database/prisma.service.js';
 import { ApiError } from '../http/api-error.js';
-import {
-  forbidden,
-  PermissionService,
-  requirePermission,
-} from '../permissions/permission.service.js';
-import { RealtimePublisher } from '../realtime/realtime.publisher.js';
+import { forbidden } from '../permissions/permission.service.js';
+import { inPlace, PlacesService } from '../places/places.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { MessageReader } from './message-reader.js';
 import { lockMessage, MessagesService } from './messages.service.js';
@@ -21,22 +17,21 @@ const MAX_PINS = 50;
 export class ReactionsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly permissions: PermissionService,
+    private readonly places: PlacesService,
     private readonly messages: MessagesService,
     private readonly reader: MessageReader,
     private readonly throttle: ThrottleService,
-    private readonly realtime: RealtimePublisher,
   ) {}
 
   async react(userId: string, messageId: string, emoji: string, on: boolean): Promise<void> {
-    const { channel } = await this.messages.placeOf(userId, messageId);
+    const place = await this.messages.placeOf(userId, messageId);
     await this.throttle.pace(REACT, userId);
     const changed = await this.prisma.$transaction(async (tx) => {
       await lockMessage(messageId, tx);
-      const { permissions } = await this.messages.placeOf(userId, messageId, tx);
+      const { may } = await this.messages.placeOf(userId, messageId, tx);
       // Taking one back is always fine.
-      if (on && !permissions.has('SEND_MESSAGES')) {
-        throw forbidden('You can’t react in this channel');
+      if (on && !may.react) {
+        throw forbidden('You can’t react here');
       }
       const reaction = { messageId, userId, emoji };
       if (!on) return (await tx.messageReaction.deleteMany({ where: reaction })).count > 0;
@@ -51,8 +46,8 @@ export class ReactionsService {
       return count > 0;
     });
     if (!changed) return;
-    this.realtime.toChannel(channel.id, on ? 'reaction:added' : 'reaction:removed', {
-      channelId: channel.id,
+    await this.messages.tell(place, on ? 'reaction:added' : 'reaction:removed', {
+      placeId: place.id,
       messageId,
       emoji,
       userId,
@@ -61,31 +56,32 @@ export class ReactionsService {
 
   async pin(userId: string, messageId: string, on: boolean): Promise<void> {
     const place = await this.messages.placeOf(userId, messageId);
-    const channelId = place.channel.id;
     await this.throttle.pace(REACT, userId);
     const changed = await this.prisma.$transaction(async (tx) => {
-      // The limit counts the whole channel.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${channelId}, 2))`;
+      // The limit counts the whole place.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${place.id}, 2))`;
       await lockMessage(messageId, tx);
-      requirePermission(await this.messages.placeOf(userId, messageId, tx), 'MANAGE_MESSAGES');
+      const { may } = await this.messages.placeOf(userId, messageId, tx);
+      if (!may.pin) throw forbidden('You can’t pin messages here');
       if (!on) return (await tx.pinnedMessage.deleteMany({ where: { messageId } })).count > 0;
       if (await tx.pinnedMessage.findUnique({ where: { messageId } })) return false;
-      if ((await tx.pinnedMessage.count({ where: { message: { channelId } } })) >= MAX_PINS) {
-        throw limit(`A channel can have ${MAX_PINS} pinned messages`);
+      if ((await tx.pinnedMessage.count({ where: { message: inPlace(place) } })) >= MAX_PINS) {
+        throw limit(`There can be ${MAX_PINS} pinned messages`);
       }
       await tx.pinnedMessage.create({ data: { messageId, pinnedById: userId } });
       return true;
     });
-    if (changed)
-      this.messages.announce('message:updated', await this.messages.one(messageId, place));
+    if (!changed) return;
+    const message = await this.messages.one(messageId, place);
+    await this.messages.announce(place, 'message:updated', message);
   }
 
   /** Newest message first. */
-  async pins(userId: string, channelId: string): Promise<Message[]> {
-    const { access } = await this.permissions.forChannel(userId, channelId);
+  async pins(userId: string, placeId: string): Promise<Message[]> {
+    const place = await this.places.find(userId, placeId);
     return this.reader.read(
-      { channelId, pin: { isNot: null } },
-      { viewerId: userId, serverId: access.serverId, order: 'desc' },
+      { ...inPlace(place), pin: { isNot: null } },
+      { viewerId: userId, serverId: place.serverId, order: 'desc' },
     );
   }
 }

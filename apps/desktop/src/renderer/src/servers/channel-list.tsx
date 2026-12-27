@@ -4,6 +4,7 @@ import { FolderClosed, Hash, type LucideIcon, Megaphone, Volume2 } from 'lucide-
 import { Badge } from '../components/badge.js';
 import { cn } from '../lib/cn.js';
 import { unreadQuery } from '../messages/queries.js';
+import { useMuted } from '../social/queries.js';
 
 export const CHANNEL_TYPES: Record<Channel['type'], { label: string; Icon: LucideIcon }> = {
   TEXT: { label: 'Text', Icon: Hash },
@@ -34,6 +35,7 @@ interface ChannelListProps {
 }
 
 export function ChannelList({ channels, openId, onOpen }: ChannelListProps) {
+  const isMuted = useMuted();
   const { data: unread = [] } = useQuery(unreadQuery);
   if (channels.length === 0) return <p className="text-muted px-3">No channels you can see.</p>;
   return (
@@ -41,7 +43,7 @@ export function ChannelList({ channels, openId, onOpen }: ChannelListProps) {
       {inOrder(channels).map((channel) => {
         const { id, type, name } = channel;
         const { Icon, label } = CHANNEL_TYPES[type];
-        const news = unread.find((entry) => entry.channelId === id);
+        const news = unread.find((entry) => entry.placeId === id);
         if (isWritten(channel)) {
           return (
             <li key={id}>
@@ -60,7 +62,7 @@ export function ChannelList({ channels, openId, onOpen }: ChannelListProps) {
               >
                 <Icon size={16} className="text-muted shrink-0" aria-hidden />
                 <span className="grow truncate">{name}</span>
-                <Badge count={news?.mentions ?? 0} shown={news !== undefined} />
+                <Badge count={news?.mentions ?? 0} shown={news !== undefined && !isMuted(news)} />
               </button>
             </li>
           );

@@ -1,21 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import type { Message, MessagePerson } from '@eclipse/shared';
+import type { Message } from '@eclipse/shared';
 import { PrismaService } from '../database/prisma.service.js';
 import { presentFile } from '../files/files.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { placeOf } from '../places/places.service.js';
+import { PERSON, presentPerson, type StoredPerson } from '../users/present-person.js';
 
 const QUOTE_LENGTH = 200;
-const FORMER = 'Deleted user';
 
 type Db = Prisma.TransactionClient;
 
-const person = {
-  select: {
-    id: true,
-    username: true,
-    profile: { select: { displayName: true, accentColor: true } },
-  },
-} satisfies Prisma.UserDefaultArgs;
+const person = { select: PERSON };
 const parts = {
   author: person,
   replyTo: { select: { id: true, content: true, deletedAt: true, author: person } },
@@ -23,9 +18,9 @@ const parts = {
   attachments: { select: { file: true }, orderBy: { position: 'asc' } },
   linkPreviews: { select: { preview: true }, orderBy: { previewId: 'asc' } },
   pin: { select: { messageId: true } },
+  direct: { select: { conversationId: true } },
 } satisfies Prisma.MessageInclude;
 type Row = Prisma.MessageGetPayload<{ include: typeof parts }>;
-type StoredPerson = Row['author'];
 
 /** Turns stored messages into what clients see. The caller has checked that they may. */
 @Injectable()
@@ -34,10 +29,11 @@ export class MessageReader {
 
   /** In the order asked for. Everything about a page of messages is read in a few queries. */
   async read(
-    where: Prisma.MessageWhereInput & { channelId: string | { in: string[] } },
+    where: Prisma.MessageWhereInput,
     options: {
       viewerId: string;
-      serverId: string;
+      /** Whose nicknames count. Null in a conversation. */
+      serverId: string | null;
       order?: 'asc' | 'desc';
       take?: number;
     },
@@ -57,29 +53,24 @@ export class MessageReader {
       ),
       this.nicknames(rows, options.serverId, db),
     ]);
-    const presentPerson = ({ id, username, profile }: StoredPerson): MessagePerson => ({
-      id,
-      username,
-      name: nicknames.get(id) ?? profile?.displayName ?? FORMER,
-      accentColor: profile?.accentColor ?? null,
-    });
+    const named = (user: StoredPerson) => presentPerson(user, nicknames.get(user.id));
     return rows.map((row) => ({
       id: row.id,
       serverId: options.serverId,
-      channelId: required(row.channelId),
+      placeId: placeOf(row),
       clientNonce: row.clientNonce,
-      author: presentPerson(row.author),
+      author: named(row.author),
       content: row.content,
       createdAt: row.createdAt.toISOString(),
       editedAt: row.editedAt?.toISOString() ?? null,
       pinned: row.pin !== null,
       replyTo: row.replyTo && {
         id: row.replyTo.id,
-        author: row.replyTo.deletedAt ? null : presentPerson(row.replyTo.author),
+        author: row.replyTo.deletedAt ? null : named(row.replyTo.author),
         content: quote(row.replyTo.content),
       },
       mentionsEveryone: row.mentionsEveryone,
-      mentions: row.mentions.map(({ user }) => presentPerson(user)),
+      mentions: row.mentions.map(({ user }) => named(user)),
       attachments: row.attachments.map(({ file }) => presentFile(file)),
       linkPreviews: row.linkPreviews.map(({ preview: { url, title, description, siteName } }) => ({
         url,
@@ -121,7 +112,12 @@ export class MessageReader {
     return all;
   }
 
-  private async nicknames(rows: Row[], serverId: string, db: Db): Promise<Map<string, string>> {
+  private async nicknames(
+    rows: Row[],
+    serverId: string | null,
+    db: Db,
+  ): Promise<Map<string, string>> {
+    if (!serverId) return new Map();
     const people = new Set(
       rows.flatMap(({ author, replyTo, mentions }) => [
         author.id,
@@ -142,9 +138,4 @@ export class MessageReader {
 /** The beginning, without half of a character that takes two units. */
 function quote(content: string): string {
   return content.slice(0, QUOTE_LENGTH).replace(/[\ud800-\udbff]$/, '');
-}
-
-function required(channelId: string | null): string {
-  if (!channelId) throw new Error('A direct message was read as a channel message');
-  return channelId;
 }

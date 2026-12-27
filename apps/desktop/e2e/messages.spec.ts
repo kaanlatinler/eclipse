@@ -66,7 +66,7 @@ async function writeLines(count: number): Promise<void> {
                 return response.status;
               },
               {
-                url: `${API_URL}/v1/channels/${channelId}/messages`,
+                url: `${API_URL}/v1/places/${channelId}/messages`,
                 body: { clientNonce: crypto.randomUUID(), content },
               },
             ),
@@ -286,7 +286,7 @@ test('a channel somebody may no longer see is gone at once', async () => {
 test('never sends what one person wrote as the next one who signs in', async () => {
   const waiting: (() => void)[] = [];
   let attempts = 0;
-  await ada.page.route('**/channels/*/messages', async (route) => {
+  await ada.page.route('**/places/*/messages', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
     attempts++;
     await new Promise<void>((done) => waiting.push(done));

@@ -709,6 +709,8 @@ model DirectConversationMember {
   joinedAt          DateTime  @default(now()) @db.Timestamptz(3)
   leftAt            DateTime? @db.Timestamptz(3)
   hiddenAt          DateTime? @db.Timestamptz(3)
+  /// The first time. Whoever wrote here lets the other person of two answer.
+  wroteAt           DateTime? @db.Timestamptz(3)
   /// A position in time, as in ChannelReadState.
   lastReadMessageId String?   @db.Uuid
 
@@ -786,7 +788,6 @@ model NotificationSetting {
   channelId      String?           @db.Uuid
   conversationId String?           @db.Uuid
   level          NotificationLevel
-  mutedUntil     DateTime?         @db.Timestamptz(3)
   updatedAt      DateTime          @updatedAt @db.Timestamptz(3)
 
   user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)

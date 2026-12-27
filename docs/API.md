@@ -29,11 +29,22 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 ### users and social
 | | |
 | --- | --- |
-| `GET /users/me`, `PATCH /users/me/profile`, `PATCH /users/me/settings` | Profile: display name, bio, color, custom status |
-| `GET /users/:id`, `GET /users/search?q=` | Limited by privacy settings |
-| `GET /friends`, `DELETE /friends/:userId` | |
-| `GET /friend-requests`, `POST /friend-requests`, `POST /friend-requests/:id/accept`, `DELETE /friend-requests/:id` | Delete declines or cancels |
-| `GET /blocks`, `PUT /blocks/:userId`, `DELETE /blocks/:userId` | |
+| `GET /users/me`, `PATCH /users/me/profile` | Display name, bio, color, custom status |
+| `GET · PATCH /users/me/settings` | Chosen presence, four privacy settings, desktop notifications |
+| `GET /users/:id` | A person as their privacy settings show them to you, and what you can do with them |
+| `GET /users/search?q=` | Beginning of a name. Only friends, people you talk to and people from your servers |
+| `GET /friends`, `DELETE /friends/:userId` | Friends with their presence, open requests and blocked people in one answer |
+| `POST /friend-requests`, `POST /friend-requests/:id/accept`, `DELETE /friend-requests/:id` | By `userId` or `username`. Delete declines or withdraws. Asking somebody who has asked you accepts |
+| `PUT · DELETE /blocks/:userId` | |
+
+### conversations
+| | |
+| --- | --- |
+| `GET /conversations`, `GET /conversations/:id` | Newest first. A direct one appears for the other person with the first message |
+| `POST /conversations` | `{ type: "DIRECT", userId }` opens the one that exists or a new one. `{ type: "GROUP", userIds, name }` starts a group of at most 10 |
+| `PATCH /conversations/:id` | Name of a group |
+| `POST /conversations/:id/hide` | Out of the list until the next message |
+| `PUT · DELETE /conversations/:id/members/:userId` | The owner of a group adds and removes. Everybody can remove themselves |
 
 ### servers
 | | |
@@ -44,7 +55,7 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 | `GET /servers/:id/members?q=`, `PATCH · DELETE /servers/:id/members/:userId` | Delete kicks |
 | `GET /servers/:id/bans`, `PUT · DELETE /servers/:id/bans/:userId` | |
 | `GET · POST /servers/:id/invitations`, `DELETE /servers/:id/invitations/:id` | |
-| `GET /invitations/:code`, `POST /invitations/:code/accept`, `POST /invitations/:code/send` | Preview, join, send to a friend |
+| `GET /invitations/:code`, `POST /invitations/:code/accept`, `POST /invitations/:code/send` | Preview, join, put it in front of somebody who takes messages from you |
 | `POST /servers/:id/roles`, `PATCH · DELETE /servers/:id/roles/:roleId`, `PUT /servers/:id/roles/order` | |
 | `PATCH /servers/:id/members/:userId/roles` | Roles to add and to remove |
 | `POST /servers/:id/channels`, `PUT /servers/:id/channels/order` | |
@@ -52,17 +63,18 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 | `GET /servers/:id/moderation-log`, `GET /servers/:id/reports`, `POST /servers/:id/reports/:id/resolve` | |
 
 ### messages
+A place is a channel or a conversation. Their IDs are unique together, so messages have one set of endpoints.
+
 | | |
 | --- | --- |
-| `GET /channels/:id/messages` | Oldest first. `?before`, `?after` or `?around=<id>`, `&limit`. Returns `{ items, older, newer }`, where a cursor is null at the end of the history |
-| `POST /channels/:id/messages` | `clientNonce`, `content`, `replyToId`, `attachmentIds` |
-| `GET /channels/:id/pins`, `PUT /channels/:id/read`, `POST /channels/:id/typing` | Reading only moves forward |
-| `GET /unread` | Channels with something new, the number of mentions, and where reading stopped |
+| `GET /places/:id/messages` | Oldest first. `?before`, `?after` or `?around=<id>`, `&limit`. Returns `{ items, older, newer }`, where a cursor is null at the end of the history |
+| `POST /places/:id/messages` | `clientNonce`, `content`, `replyToId`, `attachmentIds` |
+| `GET /places/:id/pins`, `PUT /places/:id/read`, `POST /places/:id/typing` | Reading only moves forward |
+| `GET /unread` | Places with something new, where reading stopped, and how many messages are meant for you: mentions in channels, everything in conversations |
 | `PATCH · DELETE /messages/:id` | Edit your own. Delete your own, or any with `MANAGE_MESSAGES` |
 | `PUT · DELETE /messages/:id/reactions/:emoji`, `PUT · DELETE /messages/:id/pin` | |
 | `GET /servers/:id/search?q=&channelId=&before=` | Whole words, newest first, only in channels you can see |
-
-Phase 5 adds the same for conversations, together with `GET · POST /conversations`, `PATCH /conversations/:id` and `PUT · DELETE /conversations/:id/members/:userId`.
+| `GET /conversations/:id/search?q=&before=` | The same in one conversation |
 
 ### files, media, notifications
 | | |
@@ -72,7 +84,8 @@ Phase 5 adds the same for conversations, together with `GET · POST /conversatio
 | `PATCH · DELETE /channels/:id/voice/participants/:userId` | Server mute, disconnect |
 | `POST /conversations/:id/calls`, `POST /calls/:id/token`, `POST /calls/:id/decline`, `POST /calls/:id/leave` | |
 | `POST /media/webhook` signed by LiveKit | |
-| `GET /notifications`, `PUT /notifications/read`, `GET · PUT /notification-settings` | |
+| `GET /notifications`, `PUT /notifications/read` | Mentions, answers, friend requests and server invitations, for 90 days. Checked again at each reading: what you can no longer see is not there |
+| `GET · PUT /notification-settings` | `ALL`, `MENTIONS` or `NONE` for a server, a channel or a conversation. `null` returns to the default |
 | `POST /reports` | Report a user, message or server |
 
 ### admin
@@ -87,12 +100,12 @@ The handshake carries `auth: { token }`. Before the token expires the client emi
 
 The server sends `ready` when every room is joined. The client then reads again what it shows, because nothing that happened before is repeated. A refused handshake fails with `UNAUTHENTICATED`, or with `BUSY` when somebody has more than 20 connections or opens them too fast. A transport carries one socket and closes with it.
 
-The client has one event, `session:refresh` with `{ token }`, answered with `{ ok }`. Everything else a person does goes through REST, where one guard, one validation and one rate limiter cover it.
+The client has two events: `session:refresh` with `{ token }`, answered with `{ ok }`, and `presence:idle` with `{ idle }` when somebody leaves the computer or returns. Everything else a person does goes through REST, where one guard, one validation and one rate limiter cover it.
 
 | Room | Events |
 | --- | --- |
 | `server` | `server:changed` with the server's ID, at most once a second. Something in it changed, or what you can see of it. The client reads the server again. The event says nothing else, so it cannot tell anybody about a hidden channel |
 | `channel` | `message:created`, `message:updated` (also for pins and link previews), `message:deleted`, `reaction:added`, `reaction:removed`, `typing:started` |
-| `user` | `read:updated` |
+| `user` | `read:updated`, `settings:changed`, `friends:changed`, `conversation:changed`, `presence:changed`, `notification:created`, `notifications:changed`, and the message events of conversations |
 
-Message events leave out reactions, because `mine` differs from person to person. Later phases add events for friends, conversations, presence, notifications and calls. The exact shapes are in `packages/shared/src/events.ts`.
+Message events leave out reactions, because `mine` differs from person to person. Events that end in `changed` only say what to read again. Phase 6 adds events for calls. The exact shapes are in `packages/shared/src/events.ts`.

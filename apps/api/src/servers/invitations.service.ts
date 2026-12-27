@@ -7,6 +7,7 @@ import {
   type invitationPreviewSchema,
 } from '@eclipse/shared';
 import type { z } from 'zod';
+import { lockUser } from '../auth/lock-user.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Invitation as StoredInvitation, Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
@@ -16,6 +17,8 @@ import {
   PermissionService,
   requirePermission,
 } from '../permissions/permission.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { SocialPolicy } from '../social/social-policy.service.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { prepareToJoin } from './servers.service.js';
@@ -24,6 +27,7 @@ const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 const CODE_LENGTH = 12;
 const MAX_ACTIVE = 100;
 const HOUR = 60 * 60 * 1000;
+const SEND = { name: 'invitation-send', burst: 20, everyMs: 10_000 };
 /** 71 random bits cannot be guessed. This only keeps people from trying. */
 const LOOK_UP = {
   name: 'invitation',
@@ -43,6 +47,8 @@ export class InvitationsService {
     private readonly throttle: ThrottleService,
     private readonly log: ModerationLogService,
     private readonly realtime: RealtimePublisher,
+    private readonly policy: SocialPolicy,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async list(userId: string, serverId: string): Promise<Invitation[]> {
@@ -138,6 +144,33 @@ export class InvitationsService {
     });
     await this.realtime.serverChanged(serverId, { joined: [userId] });
     return serverId;
+  }
+
+  /** Puts an invitation in front of somebody who takes messages from the sender. */
+  async send(userId: string, code: string, targetId: string): Promise<void> {
+    await this.throttle.pace(SEND, userId);
+    const { id: invitationId, serverId } = await this.findUsable(userId, code, this.prisma);
+    await this.permissions.forServer(userId, serverId);
+    const target = { serverId_userId: { serverId, userId: targetId } };
+    const unreachable = () =>
+      new ApiError(HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN, 'This person can’t be invited');
+    if (!(await this.prisma.user.findUnique({ where: { id: targetId } }))) throw unreachable();
+    const created = await this.prisma.$transaction(async (tx) => {
+      // Against a block or the same invitation at the same moment.
+      await lockUser(targetId, tx);
+      const relations = await this.policy.between(userId, [targetId], tx);
+      if (
+        !this.policy.allows(relations.get(targetId), 'directMessagesFrom') ||
+        (await tx.serverBan.findUnique({ where: target }))
+      ) {
+        throw unreachable();
+      }
+      if (await tx.serverMember.findUnique({ where: target })) return [];
+      const entry = { type: 'SERVER_INVITATION', userId: targetId, actorId: userId } as const;
+      if (await tx.notification.findFirst({ where: { ...entry, invitationId } })) return [];
+      return this.notifications.create([{ ...entry, serverId, invitationId }], tx);
+    });
+    await this.notifications.announce(created);
   }
 
   private usable() {

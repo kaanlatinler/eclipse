@@ -1,16 +1,27 @@
 import { useState } from 'react';
-import { ChannelView } from '../messages/channel-view.js';
-import { ErrorCode, type Permission, type SelfUser, type Server } from '@eclipse/shared';
+import {
+  canWrite,
+  type Channel,
+  ErrorCode,
+  type Permission,
+  type SelfUser,
+  type Server,
+} from '@eclipse/shared';
 import { useQuery } from '@tanstack/react-query';
+import { Bell } from 'lucide-react';
+import { Dialog } from '../components/dialog.js';
+import { IconButton } from '../components/icon-button.js';
 import { Loadable } from '../components/loadable.js';
 import { ApiError } from '../lib/api.js';
 import { cn } from '../lib/cn.js';
+import { type Place, PlaceView } from '../messages/place-view.js';
+import { NotifyAbout } from '../social/notify-about.js';
 import { BansPage } from './bans-page.js';
-import { ChannelList, inOrder, isWritten } from './channel-list.js';
+import { CHANNEL_TYPES, ChannelList, inOrder, isWritten } from './channel-list.js';
 import { ChannelsPage } from './channels-page.js';
 import { InvitationsPage } from './invitations-page.js';
 import { MembersPage } from './members-page.js';
-import { serverQuery } from './queries.js';
+import { serverPath, serverQuery } from './queries.js';
 import { RolesPage } from './roles-page.js';
 import { SettingsPage } from './settings-page.js';
 
@@ -24,7 +35,18 @@ const PAGES = [
 ] as const satisfies { id: string; title: string; needs?: Permission[] }[];
 type PageId = (typeof PAGES)[number]['id'];
 
-export function ServerScreen({ serverId, self }: { serverId: string; self: SelfUser }) {
+interface ServerScreenProps {
+  serverId: string;
+  self: SelfUser;
+  /** Where in the server the person wants to go. */
+  arrival: Arrival | null;
+}
+interface Arrival {
+  channelId: string;
+  messageId?: string;
+}
+
+export function ServerScreen({ serverId, self, arrival }: ServerScreenProps) {
   const server = useQuery(serverQuery(serverId));
   if (server.error instanceof ApiError && server.error.code === ErrorCode.NOT_FOUND) {
     return (
@@ -38,15 +60,17 @@ export function ServerScreen({ serverId, self }: { serverId: string; self: SelfU
   }
   return (
     <Loadable query={server} what="the server">
-      {(data) => <Loaded server={data} self={self} />}
+      {(data) => <Loaded server={data} self={self} arrival={arrival} />}
     </Loadable>
   );
 }
 
-function Loaded({ server, self }: { server: Server; self: SelfUser }) {
-  const [chosen, setChosen] = useState<
-    { page: PageId } | { channelId: string; messageId?: string } | null
-  >(null);
+function Loaded({
+  server,
+  self,
+  arrival,
+}: Omit<ServerScreenProps, 'serverId'> & { server: Server }) {
+  const [chosen, setChosen] = useState<{ page: PageId } | Arrival | null>(arrival);
   const isOwner = server.ownerId === self.id;
   const pages = PAGES.filter(
     (page) => !('needs' in page) || page.needs.some((name) => server.permissions.includes(name)),
@@ -97,14 +121,20 @@ function Loaded({ server, self }: { server: Server; self: SelfUser }) {
         </nav>
       </aside>
       {channel && (
-        <ChannelView
+        <PlaceView
           key={channel.id}
-          server={server}
-          channel={channel}
+          place={placeOf(server, channel)}
           self={self}
           arriveAt={arriveAt}
-          onOpenChannel={openChannel}
-        />
+          onOpenPlace={openChannel}
+        >
+          <Dialog
+            trigger={<IconButton label="Channel notifications" Icon={Bell} />}
+            title={`Notifications in ${channel.name}`}
+          >
+            <NotifyAbout kind="CHANNEL" targetId={channel.id} />
+          </Dialog>
+        </PlaceView>
       )}
       {page && (
         <div className="overflow-y-auto">
@@ -121,4 +151,27 @@ function Loaded({ server, self }: { server: Server; self: SelfUser }) {
       )}
     </div>
   );
+}
+
+function placeOf(server: Server, channel: Channel): Place {
+  const { id, name, description, type, permissions } = channel;
+  const { Icon, label } = CHANNEL_TYPES[type];
+  const write = canWrite(type, new Set(permissions));
+  const manage = permissions.includes('MANAGE_MESSAGES');
+  return {
+    id,
+    name,
+    description,
+    Icon,
+    iconLabel: label,
+    rights: { write, manage, pin: manage, attach: write && permissions.includes('ATTACH_FILES') },
+    beginning: `This is where ${name} begins.`,
+    readOnly: 'You can read this channel, but not write in it.',
+    search: {
+      name: server.name,
+      path: `${serverPath(server.id)}/search`,
+      channels: server.channels,
+    },
+    people: { serverId: server.id },
+  };
 }

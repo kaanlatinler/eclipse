@@ -1,7 +1,7 @@
 import type { Message, MessagePage, ServerEventData } from '@eclipse/shared';
 
 /**
- * A stretch of a channel's history without gaps, oldest first. `older` and `newer` are null
+ * A stretch of the history of a channel or conversation without gaps, oldest first. `older` and `newer` are null
  * where it reaches the end. Only a timeline that reaches the newest message takes new ones.
  */
 export type Timeline = MessagePage;

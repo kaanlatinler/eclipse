@@ -8,6 +8,9 @@ import { HealthModule } from './health/health.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { MetaModule } from './meta/meta.module.js';
 import { PermissionsModule } from './permissions/permissions.module.js';
+import { ConversationsModule } from './conversations/conversations.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { SocialModule } from './social/social.module.js';
 import { FilesModule } from './files/files.module.js';
 import { MessagingModule } from './messaging/messaging.module.js';
 import { GatewayModule } from './realtime/gateway.module.js';
@@ -33,6 +36,9 @@ import { UsersModule } from './users/users.module.js';
     ServersModule,
     FilesModule,
     MessagingModule,
+    ConversationsModule,
+    NotificationsModule,
+    SocialModule,
     GatewayModule,
     HealthModule,
     MetaModule,

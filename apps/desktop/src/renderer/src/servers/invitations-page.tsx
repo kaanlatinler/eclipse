@@ -2,17 +2,21 @@ import {
   createInvitationSchema,
   type Invitation,
   invitationSchema,
+  type Person,
   type Server,
 } from '@eclipse/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
+import { useState } from 'react';
 import { Button } from '../components/button.js';
+import { Dialog } from '../components/dialog.js';
 import { Form } from '../components/form.js';
 import { Loadable } from '../components/loadable.js';
 import { Select } from '../components/select.js';
 import { api } from '../lib/api.js';
 import { queryClient } from '../lib/query-client.js';
 import { useForm } from '../lib/use-form.js';
+import { PeoplePicker } from '../social/people-picker.js';
 import { change, invitationsQuery, serverPath } from './queries.js';
 
 const optionalNumber = z.string().transform((value) => (value ? Number(value) : null));
@@ -69,6 +73,17 @@ export function InvitationsPage({ server }: { server: Server }) {
                     </code>
                     <p className="text-muted text-xs">{describe(invitation)}</p>
                   </div>
+                  <Dialog
+                    trigger={
+                      <Button variant="quiet" aria-label={`Send ${invitation.code}`}>
+                        Send
+                      </Button>
+                    }
+                    title={`Invite people to ${server.name}`}
+                    description="They find the invitation in their notifications."
+                  >
+                    {(close) => <SendInvitation code={invitation.code} onDone={close} />}
+                  </Dialog>
                   <Button
                     variant="quiet"
                     disabled={revoke.isPending}
@@ -86,6 +101,22 @@ export function InvitationsPage({ server }: { server: Server }) {
         }
       </Loadable>
     </>
+  );
+}
+
+function SendInvitation({ code, onDone }: { code: string; onDone: () => void }) {
+  const [chosen, setChosen] = useState<Person[]>([]);
+  const form = useForm(z.object({}), async () => {
+    for (const { id: userId } of chosen) {
+      await api({ method: 'POST', path: `/invitations/${code}/send`, body: { userId } });
+      setChosen((left) => left.filter(({ id }) => id !== userId));
+    }
+    onDone();
+  });
+  return (
+    <Form form={{ ...form, pending: form.pending || chosen.length === 0 }} submit="Send invitation">
+      <PeoplePicker chosen={chosen} onChange={setChosen} />
+    </Form>
   );
 }
 

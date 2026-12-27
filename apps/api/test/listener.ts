@@ -29,6 +29,11 @@ export class Listener {
     return listener;
   }
 
+  /** Everything but the presence of people, which comes at any time. */
+  get news(): string[] {
+    return this.events.map(({ name }) => name).filter((name) => name !== 'presence:changed');
+  }
+
   all<Event extends ServerEvent>(name: Event): ServerEventData<Event>[] {
     return this.events
       .filter((event) => event.name === name)

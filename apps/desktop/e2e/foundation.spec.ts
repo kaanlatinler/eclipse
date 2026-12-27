@@ -32,7 +32,16 @@ test('gives the page no Node.js and only the bridge', async () => {
   expect(surface).toEqual({
     require: 'undefined',
     process: 'undefined',
-    bridge: ['getAppInfo', 'signIn', 'signOut', 'getAccessToken', 'saveFile'],
+    bridge: [
+      'getAppInfo',
+      'signIn',
+      'signOut',
+      'getAccessToken',
+      'getIdleSeconds',
+      'showNotification',
+      'onNotificationClick',
+      'saveFile',
+    ],
     origin: 'app://eclipse',
   });
 });

@@ -21,6 +21,7 @@ import { Form } from '../components/form.js';
 import { Section } from '../components/section.js';
 import { api, setSelf, updateSelf } from '../lib/api.js';
 import { useForm } from '../lib/use-form.js';
+import { Preferences } from '../social/preferences.js';
 import { CodeField } from './auth-screen.js';
 
 const post = (path: string, body: object) => api({ method: 'POST', path, body });
@@ -65,6 +66,7 @@ export function AccountScreen({ self, staysSignedIn }: AccountScreenProps) {
         <Section title="Profile">
           <Profile self={self} />
         </Section>
+        <Preferences />
         <Section title="Email">
           <ChangeEmail />
         </Section>

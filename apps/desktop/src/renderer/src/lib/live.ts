@@ -11,7 +11,18 @@ import { create } from 'zustand';
 import { discard, forgetDrafts } from '../messages/drafts.js';
 import { addUnread, changeTimeline, forgetReading, unreadIn } from '../messages/queries.js';
 import { insert, react, remove, update } from '../messages/timeline.js';
+import { forgetNotifications, notifyOf, notifyOfMessage } from '../social/desktop-notifications.js';
+import { closeProfile } from '../social/profile.js';
+import {
+  moveUp,
+  isBlocked,
+  forgetRefresh,
+  refreshPeopleSoon,
+  setPresence,
+} from '../social/queries.js';
 import { apiUrl, setSelf } from './api.js';
+import { watchIdle } from './idle.js';
+import { go } from './navigation.js';
 import { queryClient } from './query-client.js';
 
 const TYPING_MS = 6_000;
@@ -22,7 +33,7 @@ type Typists = Record<string, string>;
 export const useLive = create<{
   /** Null until the first attempt has succeeded or failed. */
   connected: boolean | null;
-  /** Names by person, by channel. */
+  /** Names by person, by place. */
   typing: Record<string, Typists>;
 }>(() => ({ connected: null, typing: {} }));
 
@@ -32,6 +43,7 @@ export function startLive(selfId: string): () => void {
   let sentToken: string | null = null;
   /** The server did not accept the last token, whatever its expiry says. */
   let renew = false;
+  let idle = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const typists = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -99,22 +111,22 @@ export function startLive(selfId: string): () => void {
       else console.error(`Received an invalid ${event} event`);
     });
   };
-  const setTyping = (channelId: string, userId: string, name: string | null): void => {
-    const key = `${channelId} ${userId}`;
+  const setTyping = (placeId: string, userId: string, name: string | null): void => {
+    const key = `${placeId} ${userId}`;
     clearTimeout(typists.get(key));
     typists.delete(key);
     if (name) {
       typists.set(
         key,
         setTimeout(() => {
-          setTyping(channelId, userId, null);
+          setTyping(placeId, userId, null);
         }, TYPING_MS),
       );
     }
     useLive.setState(({ typing }) => {
-      const { [userId]: before, ...others } = typing[channelId] ?? {};
+      const { [userId]: before, ...others } = typing[placeId] ?? {};
       if (!before && !name) return {};
-      return { typing: { ...typing, [channelId]: { ...others, ...(name && { [userId]: name }) } } };
+      return { typing: { ...typing, [placeId]: { ...others, ...(name && { [userId]: name }) } } };
     });
   };
   const invalidate = (...queryKey: string[]) => {
@@ -125,7 +137,22 @@ export function startLive(selfId: string): () => void {
     refused = 0;
     useLive.setState({ connected: true });
     // Whatever happened without a connection is not repeated, so it is read again.
-    for (const key of ['servers', 'server', 'messages', 'pins', 'unread']) invalidate(key);
+    for (const key of [
+      'servers',
+      'server',
+      'messages',
+      'pins',
+      'unread',
+      'friends',
+      'conversations',
+      'user',
+      'settings',
+      'notifications',
+      'notification-settings',
+    ]) {
+      invalidate(key);
+    }
+    if (idle) socket.emit('presence:idle' satisfies ClientEvent, { idle });
   });
   on('server:changed', ({ serverId }) => {
     invalidate('servers');
@@ -133,39 +160,72 @@ export function startLive(selfId: string): () => void {
     invalidate('unread');
   });
   on('message:created', (message) => {
-    setTyping(message.channelId, message.author.id, null);
-    changeTimeline(message.channelId, (timeline) => insert(timeline, message));
-    if (message.author.id === selfId) discard(message.channelId, message.clientNonce);
-    else addUnread(message, selfId);
+    setTyping(message.placeId, message.author.id, null);
+    changeTimeline(message.placeId, (timeline) => insert(timeline, message));
+    if (message.author.id === selfId) discard(message.placeId, message.clientNonce);
+    else if (!isBlocked(message.author.id)) {
+      addUnread(message, selfId);
+      notifyOfMessage(message, selfId);
+    }
+    if (!message.serverId && !isBlocked(message.author.id)) {
+      moveUp(message.placeId, message.createdAt);
+    }
   });
   on('message:updated', (message) => {
-    changeTimeline(message.channelId, (timeline) => update(timeline, message));
-    invalidate('pins', message.channelId);
+    changeTimeline(message.placeId, (timeline) => update(timeline, message));
+    invalidate('pins', message.placeId);
   });
-  on('message:deleted', ({ channelId, messageId }) => {
-    changeTimeline(channelId, (timeline) => remove(timeline, messageId));
-    invalidate('pins', channelId);
+  on('message:deleted', ({ placeId, messageId }) => {
+    changeTimeline(placeId, (timeline) => remove(timeline, messageId));
+    invalidate('pins', placeId);
   });
   on('reaction:added', (reaction) => {
-    changeTimeline(reaction.channelId, (timeline) =>
+    changeTimeline(reaction.placeId, (timeline) =>
       react(timeline, reaction, 1, reaction.userId === selfId),
     );
   });
   on('reaction:removed', (reaction) => {
-    changeTimeline(reaction.channelId, (timeline) =>
+    changeTimeline(reaction.placeId, (timeline) =>
       react(timeline, reaction, -1, reaction.userId === selfId),
     );
   });
-  on('typing:started', ({ channelId, userId, name }) => {
-    if (userId !== selfId) setTyping(channelId, userId, name);
+  on('typing:started', ({ placeId, userId, name }) => {
+    if (userId !== selfId && !isBlocked(userId)) setTyping(placeId, userId, name);
   });
-  on('read:updated', ({ channelId }) => {
+  on('read:updated', ({ placeId }) => {
     // This device clears its own mark first. If there still is one, another device did it.
-    if (unreadIn(channelId)) invalidate('unread');
+    if (unreadIn(placeId)) invalidate('unread');
+  });
+
+  on('friends:changed', () => {
+    refreshPeopleSoon();
+  });
+  on('conversation:changed', () => {
+    invalidate('conversations');
+    invalidate('unread');
+  });
+  on('presence:changed', ({ userId, presence }) => {
+    setPresence(userId, presence);
+  });
+  on('notification:created', (notification) => {
+    invalidate('notifications');
+    notifyOf(notification);
+  });
+  on('notifications:changed', () => {
+    invalidate('notifications');
+  });
+  on('settings:changed', () => {
+    invalidate('settings');
+    invalidate('notification-settings');
+  });
+  const stopWatching = watchIdle((now) => {
+    idle = now;
+    socket.emit('presence:idle' satisfies ClientEvent, { idle });
   });
 
   socket.connect();
   return () => {
+    stopWatching();
     stopped = true;
     clearTimeout(retry);
     clearInterval(renewal);
@@ -175,5 +235,9 @@ export function startLive(selfId: string): () => void {
     useLive.setState({ connected: null, typing: {} });
     forgetDrafts();
     forgetReading();
+    forgetNotifications();
+    closeProfile();
+    forgetRefresh();
+    go(null);
   };
 }

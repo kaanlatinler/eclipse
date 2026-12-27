@@ -13,7 +13,7 @@ export interface ServerChange {
 
 /** What the live connections can do. The gateway provides it once it is running. */
 export interface RealtimeConnections {
-  emit(room: Room, event: ServerEvent, data: unknown): void;
+  emit(rooms: Room[], event: ServerEvent, data: unknown): void;
   /** Works out again who may listen to what in a server, and then tells its members. */
   serverChanged(change: ServerChange): Promise<void>;
   /** Hangs up on every device whose session has ended. */
@@ -37,15 +37,18 @@ export class RealtimePublisher {
     event: Event,
     data: ServerEventData<Event>,
   ): void {
-    this.connections?.emit(`channel:${channelId}`, event, data);
+    this.connections?.emit([`channel:${channelId}`], event, data);
   }
 
-  toUser<Event extends ServerEvent>(
-    userId: string,
+  /** Every device of each of these people. */
+  toUsers<Event extends ServerEvent>(
+    userIds: Iterable<string>,
     event: Event,
     data: ServerEventData<Event>,
   ): void {
-    this.connections?.emit(`user:${userId}`, event, data);
+    const rooms = Array.from(userIds, (userId): Room => `user:${userId}`);
+    // Without a room it would go to everybody.
+    if (rooms.length > 0) this.connections?.emit(rooms, event, data);
   }
 
   async serverChanged(

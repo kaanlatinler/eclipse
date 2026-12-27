@@ -7,6 +7,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { MailService } from '../mail/mail.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
+import { SocialPolicy } from '../social/social-policy.service.js';
 import { UsersService } from '../users/users.service.js';
 import type { Auth } from './auth.decorators.js';
 import { EmailCodeService } from './email-code.service.js';
@@ -29,6 +30,7 @@ export class AccountService {
     private readonly codes: EmailCodeService,
     private readonly sessions: SessionService,
     private readonly users: UsersService,
+    private readonly policy: SocialPolicy,
     private readonly mail: MailService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimePublisher,
@@ -152,6 +154,7 @@ export class AccountService {
   }
 
   async delete(auth: Auth, currentPassword: string, ip: string): Promise<void> {
+    const contacts = await this.policy.contactsOf(auth.userId);
     await this.withProof(
       auth,
       await this.passwords.confirm(auth.userId, currentPassword),
@@ -159,9 +162,11 @@ export class AccountService {
         await this.users.erase(auth.userId, tx);
         await this.audit.record({ event: 'account.deleted', userId: auth.userId, ip }, tx);
       },
-      (tx) => this.users.lockServersOf(auth.userId, tx),
+      (tx) => this.users.lockPlacesOf(auth.userId, tx),
     );
     await this.realtime.sessionsChanged(auth.userId);
+    // Their lists still show who was there.
+    if (contacts.size > 0) this.realtime.toUsers(contacts, 'friends:changed', {});
   }
 
   private revokeOthers(

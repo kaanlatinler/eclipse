@@ -1,5 +1,5 @@
 import {
-  type ChannelUnread,
+  type UnreadPlace,
   fileUrlSchema,
   type Message,
   messageListSchema,
@@ -14,33 +14,32 @@ import { append, isAfter, prepend, refresh, type Timeline } from './timeline.js'
 
 const PAGE = 50;
 
-function fetchPage(channelId: string, position: Record<string, string>, signal?: AbortSignal) {
+function fetchPage(placeId: string, position: Record<string, string>, signal?: AbortSignal) {
   const query = new URLSearchParams({ limit: String(PAGE), ...position });
-  const path = `/channels/${channelId}/messages?${query.toString()}`;
+  const path = `/places/${placeId}/messages?${query.toString()}`;
   return api({ method: 'GET', path, schema: messagePageSchema, ...(signal && { signal }) });
 }
 
 /** The live connection keeps every loaded timeline up to date, so it never goes stale. */
-export const timelineQuery = (channelId: string) => {
-  const queryKey = ['messages', channelId];
+export const timelineQuery = (placeId: string) => {
+  const queryKey = ['messages', placeId];
   return queryOptions({
     queryKey,
     queryFn: async ({ signal }): Promise<Timeline> => {
-      const known = new Set(readTimeline(channelId)?.items.map(({ id }) => id));
-      const page = await fetchPage(channelId, {}, signal);
-      return refresh(readTimeline(channelId), known, page);
+      const known = new Set(readTimeline(placeId)?.items.map(({ id }) => id));
+      const page = await fetchPage(placeId, {}, signal);
+      return refresh(readTimeline(placeId), known, page);
     },
     staleTime: Infinity,
   });
 };
 
-const readTimeline = (channelId: string) =>
-  queryClient.getQueryData<Timeline>(['messages', channelId]);
+const readTimeline = (placeId: string) => queryClient.getQueryData<Timeline>(['messages', placeId]);
 
 /** Changes a timeline if it is loaded. */
-export function changeTimeline(channelId: string, change: (timeline: Timeline) => Timeline): void {
+export function changeTimeline(placeId: string, change: (timeline: Timeline) => Timeline): void {
   queryClient.setQueryData<Timeline>(
-    timelineQuery(channelId).queryKey,
+    timelineQuery(placeId).queryKey,
     (current) => current && change(current),
   );
 }
@@ -48,16 +47,16 @@ export function changeTimeline(channelId: string, change: (timeline: Timeline) =
 const loading = new Set<string>();
 
 /** Loads the next page in one direction, unless that is already happening. */
-export async function loadMore(channelId: string, direction: 'older' | 'newer'): Promise<void> {
-  const cursor = readTimeline(channelId)?.[direction];
-  const key = `${direction} ${channelId}`;
+export async function loadMore(placeId: string, direction: 'older' | 'newer'): Promise<void> {
+  const cursor = readTimeline(placeId)?.[direction];
+  const key = `${direction} ${placeId}`;
   if (!cursor || loading.has(key)) return;
   loading.add(key);
   try {
-    const page = await fetchPage(channelId, {
+    const page = await fetchPage(placeId, {
       [direction === 'older' ? 'before' : 'after']: cursor,
     });
-    changeTimeline(channelId, (current) => {
+    changeTimeline(placeId, (current) => {
       // Somebody may have jumped elsewhere meanwhile.
       if (current[direction] !== cursor) return current;
       return direction === 'older' ? prepend(current, page) : append(current, page);
@@ -68,36 +67,36 @@ export async function loadMore(channelId: string, direction: 'older' | 'newer'):
 }
 
 /** Shows the part of the history around a message. */
-export async function showAround(channelId: string, messageId: string): Promise<void> {
-  if (readTimeline(channelId)?.items.some(({ id }) => id === messageId)) return;
-  const { queryKey } = timelineQuery(channelId);
+export async function showAround(placeId: string, messageId: string): Promise<void> {
+  if (readTimeline(placeId)?.items.some(({ id }) => id === messageId)) return;
+  const { queryKey } = timelineQuery(placeId);
   await queryClient.cancelQueries({ queryKey });
-  queryClient.setQueryData(queryKey, await fetchPage(channelId, { around: messageId }));
+  queryClient.setQueryData(queryKey, await fetchPage(placeId, { around: messageId }));
 }
 
-export async function showLatest(channelId: string): Promise<void> {
-  const { queryKey } = timelineQuery(channelId);
+export async function showLatest(placeId: string): Promise<void> {
+  const { queryKey } = timelineQuery(placeId);
   await queryClient.cancelQueries({ queryKey });
-  queryClient.setQueryData(queryKey, await fetchPage(channelId, {}));
+  queryClient.setQueryData(queryKey, await fetchPage(placeId, {}));
 }
 
-export const pinsQuery = (channelId: string) =>
+export const pinsQuery = (placeId: string) =>
   queryOptions({
-    queryKey: ['pins', channelId],
+    queryKey: ['pins', placeId],
     queryFn: async ({ signal }) => {
-      const path = `/channels/${channelId}/pins`;
+      const path = `/places/${placeId}/pins`;
       return (await api({ method: 'GET', path, schema: messageListSchema, signal })).messages;
     },
     staleTime: 0,
   });
 
-export const searchQuery = (serverId: string, q: string) =>
+export const searchQuery = (scope: string, q: string) =>
   infiniteQueryOptions({
-    queryKey: ['search', serverId, q],
+    queryKey: ['search', scope, q],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) => {
       const query = new URLSearchParams({ q, ...(pageParam && { before: pageParam }) });
-      const path = `/servers/${serverId}/search?${query.toString()}`;
+      const path = `${scope}?${query.toString()}`;
       return api({ method: 'GET', path, schema: searchResultSchema, signal });
     },
     getNextPageParam: ({ nextCursor }) => nextCursor,
@@ -120,28 +119,30 @@ export const fileUrlQuery = (fileId: string) =>
 export const unreadQuery = queryOptions({
   queryKey: ['unread'],
   queryFn: async ({ signal }) =>
-    (await api({ method: 'GET', path: '/unread', schema: unreadSchema, signal })).channels,
+    (await api({ method: 'GET', path: '/unread', schema: unreadSchema, signal })).places,
   staleTime: Infinity,
 });
 
-export const unreadIn = (channelId: string): ChannelUnread | undefined =>
-  queryClient.getQueryData(unreadQuery.queryKey)?.find((entry) => entry.channelId === channelId);
+export const unreadIn = (placeId: string): UnreadPlace | undefined =>
+  queryClient.getQueryData(unreadQuery.queryKey)?.find((entry) => entry.placeId === placeId);
 
 export function addUnread(message: Omit<Message, 'reactions'>, selfId: string): void {
-  const { serverId, channelId, id } = message;
-  const meant = message.mentionsEveryone || message.mentions.some((person) => person.id === selfId);
+  const { serverId, placeId, id } = message;
+  const meant =
+    serverId === null ||
+    message.mentionsEveryone ||
+    message.mentions.some((person) => person.id === selfId);
   queryClient.setQueryData(unreadQuery.queryKey, (current) => {
     if (!current) return current;
-    const entry = current.find((other) => other.channelId === channelId) ?? {
+    const entry = current.find((other) => other.placeId === placeId) ?? {
       serverId,
-      channelId,
-      unread: true,
+      placeId,
       mentions: 0,
       // The earliest position within the same millisecond.
       readUpTo: `${id.slice(0, 13)}-7000-8000-000000000000`,
     };
     const next = { ...entry, mentions: Math.min(100, entry.mentions + (meant ? 1 : 0)) };
-    return [...current.filter((other) => other.channelId !== channelId), next];
+    return [...current.filter((other) => other.placeId !== placeId), next];
   });
 }
 
@@ -149,24 +150,24 @@ const reported = new Map<string, string>();
 const reports = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** Clears the mark at once, and tells the server a moment later about the last of a series. */
-export function markRead(channelId: string, messageId: string): void {
+export function markRead(placeId: string, messageId: string): void {
   queryClient.setQueryData(unreadQuery.queryKey, (current) =>
-    current?.some((entry) => entry.channelId === channelId)
-      ? current.filter((entry) => entry.channelId !== channelId)
+    current?.some((entry) => entry.placeId === placeId)
+      ? current.filter((entry) => entry.placeId !== placeId)
       : current,
   );
-  const last = reported.get(channelId);
+  const last = reported.get(placeId);
   if (last && !isAfter(messageId, last)) return;
-  reported.set(channelId, messageId);
-  clearTimeout(reports.get(channelId));
+  reported.set(placeId, messageId);
+  clearTimeout(reports.get(placeId));
   reports.set(
-    channelId,
+    placeId,
     setTimeout(() => {
-      reports.delete(channelId);
-      api({ method: 'PUT', path: `/channels/${channelId}/read`, body: { messageId } }).catch(
+      reports.delete(placeId);
+      api({ method: 'PUT', path: `/places/${placeId}/read`, body: { messageId } }).catch(
         (error: unknown) => {
           // It stays unread on other devices until the next message is read here.
-          reported.delete(channelId);
+          reported.delete(placeId);
           console.warn('Could not save what was read:', error);
         },
       );

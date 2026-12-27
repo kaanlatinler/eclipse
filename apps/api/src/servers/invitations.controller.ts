@@ -5,6 +5,7 @@ import {
   invitationCodeSchema,
   type invitationPreviewSchema,
   idSchema,
+  sendInvitationSchema,
 } from '@eclipse/shared';
 import type { z } from 'zod';
 import { type Auth, CurrentAuth } from '../auth/auth.decorators.js';
@@ -50,6 +51,16 @@ export class InvitationsController {
     @Param('code', code) value: string,
   ): Promise<z.output<typeof invitationPreviewSchema>> {
     return this.invitations.preview(userId, value);
+  }
+
+  @Post('invitations/:code/send')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  send(
+    @CurrentAuth() { userId }: Auth,
+    @Param('code', code) value: string,
+    @Body({ schema: sendInvitationSchema }) body: z.output<typeof sendInvitationSchema>,
+  ): Promise<void> {
+    return this.invitations.send(userId, value, body.userId);
   }
 
   @Post('invitations/:code/accept')

@@ -1,26 +1,31 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  canWrite,
-  type ChannelUnread,
   ErrorCode,
   type searchQuerySchema,
   type searchResultSchema,
+  type UnreadPlace,
 } from '@eclipse/shared';
 import type { z } from 'zod';
 import { PrismaService } from '../database/prisma.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { forbidden, PermissionService } from '../permissions/permission.service.js';
+import { inPlace, PlacesService } from '../places/places.service.js';
 import { RealtimePublisher } from '../realtime/realtime.publisher.js';
+import { SocialPolicy } from '../social/social-policy.service.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
+import { PERSON, presentPerson } from '../users/present-person.js';
 import { MessageReader } from './message-reader.js';
+import { MessagesService } from './messages.service.js';
 
+const UNREAD = { name: 'unread', burst: 40, everyMs: 500 };
 const TYPING = { name: 'typing', burst: 5, everyMs: 2_000 };
 const SEARCH = { name: 'search', burst: 10, everyMs: 1_000 };
 /** A search that takes longer ends, and with it its load on the database. */
 const SEARCH_MS = 3_000;
 const SEARCH_PAGE = 25;
-const MAX_COUNTED_MENTIONS = 100;
+const MAX_COUNTED = 100;
+const MAX_LOOKED_AT = 1_000;
 
 /** What somebody has read, who is writing, and finding messages again. */
 @Injectable()
@@ -28,13 +33,58 @@ export class ReadingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly permissions: PermissionService,
+    private readonly places: PlacesService,
+    private readonly policy: SocialPolicy,
+    private readonly messages: MessagesService,
     private readonly reader: MessageReader,
     private readonly throttle: ThrottleService,
     private readonly realtime: RealtimePublisher,
   ) {}
 
+  async unread(userId: string): Promise<UnreadPlace[]> {
+    await this.throttle.pace(UNREAD, userId);
+    // Whom somebody blocked cannot call for them.
+    const blocked = await this.policy.blockedBy(userId);
+    return [
+      ...(await this.unreadChannels(userId, blocked)),
+      ...(await this.unreadConversations(userId, blocked)),
+    ];
+  }
+
+  /** Everything counts, because it is all meant for them. */
+  private async unreadConversations(userId: string, blocked: string[]): Promise<UnreadPlace[]> {
+    const rows = await this.prisma.$queryRaw<
+      { placeId: string; mentions: number; readUpTo: string }[]
+    >`
+      SELECT member."conversationId" AS "placeId", fresh."count" AS "mentions",
+        seen."id" AS "readUpTo"
+      FROM "direct_conversation_members" AS member
+      CROSS JOIN LATERAL (
+        SELECT COALESCE(
+          member."lastReadMessageId", '00000000-0000-0000-0000-000000000000'::uuid
+        ) AS "id"
+      ) AS seen
+      CROSS JOIN LATERAL (
+        SELECT count(*)::int AS "count" FROM (
+          SELECT 1 FROM (
+            -- Only so far back, however many of them turn out not to count.
+            SELECT d."messageId" FROM "direct_messages" AS d
+            WHERE d."conversationId" = member."conversationId" AND d."messageId" > seen."id"
+            ORDER BY d."messageId" DESC LIMIT ${MAX_LOOKED_AT}
+          ) AS recent
+          JOIN "messages" AS m ON m."id" = recent."messageId"
+          WHERE m."deletedAt" IS NULL AND m."authorId" <> ${userId}::uuid
+            AND NOT m."authorId" = ANY(${blocked}::uuid[])
+            AND m."createdAt" >= member."joinedAt"
+          LIMIT ${MAX_COUNTED}
+        ) AS found
+      ) AS fresh
+      WHERE member."userId" = ${userId}::uuid AND member."leftAt" IS NULL AND fresh."count" > 0`;
+    return rows.map((row) => ({ serverId: null, ...row }));
+  }
+
   /** The channels with something new. What was written before somebody joined is not new. */
-  async unread(userId: string): Promise<ChannelUnread[]> {
+  private async unreadChannels(userId: string, blocked: string[]): Promise<UnreadPlace[]> {
     const servers = await this.permissions.forEveryServer(userId);
     const places = servers.flatMap(({ access, channels }) =>
       channels
@@ -46,6 +96,7 @@ export class ReadingService {
         })),
     );
     if (places.length === 0) return [];
+    const silent = [userId, ...blocked];
     const rows = await this.prisma.$queryRaw<
       { channelId: string; mentions: number; readUpTo: string }[]
     >`
@@ -64,54 +115,63 @@ export class ReadingService {
           SELECT m."id" FROM "message_mentions" AS mention
           JOIN "messages" AS m ON m."id" = mention."messageId"
           WHERE mention."userId" = ${userId}::uuid AND mention."messageId" > seen."id"
-            AND m."channelId" = place."channelId" AND m."authorId" <> ${userId}::uuid
+            AND m."channelId" = place."channelId" AND m."authorId" <> ALL(${silent}::uuid[])
           UNION
           SELECT m."id" FROM "messages" AS m
           WHERE m."channelId" = place."channelId" AND m."id" > seen."id"
-            AND m."mentionsEveryone" AND m."authorId" <> ${userId}::uuid
-          LIMIT ${MAX_COUNTED_MENTIONS}
+            AND m."mentionsEveryone" AND m."authorId" <> ALL(${silent}::uuid[])
+          LIMIT ${MAX_COUNTED}
         ) AS found
       ) AS mentioned
       WHERE EXISTS (
         SELECT 1 FROM "messages" AS m
         WHERE m."channelId" = place."channelId" AND m."id" > seen."id"
-          AND m."deletedAt" IS NULL AND m."authorId" <> ${userId}::uuid
+          AND m."deletedAt" IS NULL AND m."authorId" <> ALL(${silent}::uuid[])
       )`;
     const serverOf = new Map(places.map(({ channelId, serverId }) => [channelId, serverId]));
     return rows.flatMap(({ channelId, mentions, readUpTo }) => {
       const serverId = serverOf.get(channelId);
-      return serverId ? [{ serverId, channelId, unread: true, mentions, readUpTo }] : [];
+      return serverId ? [{ serverId, placeId: channelId, mentions, readUpTo }] : [];
     });
   }
 
   /** Only ever moves forward, however requests arrive. */
-  async markRead(userId: string, channelId: string, messageId: string): Promise<void> {
-    await this.permissions.forChannel(userId, channelId);
-    if (!(await this.prisma.message.findFirst({ where: { id: messageId, channelId } }))) {
+  async markRead(userId: string, placeId: string, messageId: string): Promise<void> {
+    const place = await this.places.find(userId, placeId);
+    if (!(await this.prisma.message.findFirst({ where: { ...inPlace(place), id: messageId } }))) {
       throw new NotFoundException();
     }
-    const moved = await this.prisma.$executeRaw`
-      INSERT INTO "channel_read_states" ("userId", "channelId", "lastReadMessageId", "updatedAt")
-      VALUES (${userId}::uuid, ${channelId}::uuid, ${messageId}::uuid, now())
-      ON CONFLICT ("userId", "channelId") DO UPDATE
-      SET "lastReadMessageId" = excluded."lastReadMessageId", "updatedAt" = now()
-      WHERE "channel_read_states"."lastReadMessageId" < excluded."lastReadMessageId"`;
-    if (moved > 0) this.realtime.toUser(userId, 'read:updated', { channelId, messageId });
+    const moved = place.serverId
+      ? await this.prisma.$executeRaw`
+          INSERT INTO "channel_read_states"
+            ("userId", "channelId", "lastReadMessageId", "updatedAt")
+          VALUES (${userId}::uuid, ${placeId}::uuid, ${messageId}::uuid, now())
+          ON CONFLICT ("userId", "channelId") DO UPDATE
+          SET "lastReadMessageId" = excluded."lastReadMessageId", "updatedAt" = now()
+          WHERE "channel_read_states"."lastReadMessageId" < excluded."lastReadMessageId"`
+      : await this.prisma.$executeRaw`
+          UPDATE "direct_conversation_members" SET "lastReadMessageId" = ${messageId}::uuid
+          WHERE "conversationId" = ${placeId}::uuid AND "userId" = ${userId}::uuid
+            AND ("lastReadMessageId" IS NULL OR "lastReadMessageId" < ${messageId}::uuid)`;
+    if (moved > 0) this.realtime.toUsers([userId], 'read:updated', { placeId, messageId });
   }
 
-  async typing(userId: string, channelId: string): Promise<void> {
-    const { channel, access, permissions } = await this.permissions.forChannel(userId, channelId);
-    if (!canWrite(channel.type, permissions)) throw forbidden('You can’t write in this channel');
+  async typing(userId: string, placeId: string): Promise<void> {
+    const place = await this.places.find(userId, placeId);
+    if (!place.may.write) throw forbidden('You can’t write here');
     await this.throttle.pace(TYPING, userId);
-    const { nickname, user } = await this.prisma.serverMember.findUniqueOrThrow({
-      where: { serverId_userId: { serverId: access.serverId, userId } },
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
       select: {
-        nickname: true,
-        user: { select: { username: true, profile: { select: { displayName: true } } } },
+        ...PERSON,
+        memberships: {
+          where: { serverId: { in: place.serverId ? [place.serverId] : [] } },
+          select: { nickname: true },
+        },
       },
     });
-    const name = nickname ?? user.profile?.displayName ?? user.username;
-    this.realtime.toChannel(channelId, 'typing:started', { channelId, userId, name });
+    const { name } = presentPerson(user, user.memberships[0]?.nickname ?? undefined);
+    await this.messages.tell(place, 'typing:started', { placeId, userId, name });
   }
 
   async search(
@@ -125,7 +185,34 @@ export class ReadingService {
       ({ channel }) => channel.id,
     );
     if (channelId && !visible.includes(channelId)) throw new NotFoundException();
-    const channelIds = channelId ? [channelId] : visible;
+    return this.searchIn(userId, serverId, channelId ? [channelId] : visible, q, before);
+  }
+
+  async searchConversation(
+    userId: string,
+    conversationId: string,
+    { q, before }: z.output<typeof searchQuerySchema>,
+  ): Promise<z.output<typeof searchResultSchema>> {
+    const place = await this.places.find(userId, conversationId);
+    if (place.serverId) throw new NotFoundException();
+    await this.throttle.pace(SEARCH, userId);
+    return this.searchIn(userId, null, [conversationId], q, before);
+  }
+
+  /** The caller has checked that the person can see all of these places. */
+  private async searchIn(
+    viewerId: string,
+    serverId: string | null,
+    placeIds: string[],
+    q: string,
+    before: string | undefined,
+  ): Promise<z.output<typeof searchResultSchema>> {
+    const within = serverId
+      ? Prisma.sql`"channelId" = ANY(${placeIds}::uuid[])`
+      : Prisma.sql`"id" IN (
+          SELECT "messageId" FROM "direct_messages"
+          WHERE "conversationId" = ANY(${placeIds}::uuid[])
+        )`;
     const found = await this.prisma
       .$transaction(async (tx) => {
         const [query] = await tx.$queryRaw<{ searched: string }[]>`
@@ -136,7 +223,7 @@ export class ReadingService {
         return tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "messages"
         WHERE to_tsvector('simple', "content") @@ websearch_to_tsquery('simple', ${q})
-          AND "channelId" = ANY(${channelIds}::uuid[]) AND "deletedAt" IS NULL
+          AND ${within} AND "deletedAt" IS NULL
           AND (${before ?? null}::uuid IS NULL OR "id" < ${before ?? null}::uuid)
         ORDER BY "id" DESC LIMIT ${SEARCH_PAGE + 1}`;
       })
@@ -150,8 +237,8 @@ export class ReadingService {
       });
     const ids = found.slice(0, SEARCH_PAGE).map(({ id }) => id);
     const items = await this.reader.read(
-      { id: { in: ids }, channelId: { in: channelIds } },
-      { viewerId: userId, serverId, order: 'desc' },
+      { id: { in: ids } },
+      { viewerId, serverId, order: 'desc' },
     );
     return { items, nextCursor: found.length > SEARCH_PAGE ? (ids.at(-1) ?? null) : null };
   }

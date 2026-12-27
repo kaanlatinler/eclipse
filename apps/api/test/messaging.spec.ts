@@ -6,7 +6,6 @@ import {
   type Attachment,
   attachmentSchema,
   type Channel,
-  type ChannelUnread,
   type Message,
   type MessagePage,
   messagePageSchema,
@@ -14,6 +13,7 @@ import {
   searchResultSchema,
   serverEvents,
   SOCKET_BUSY,
+  type UnreadPlace,
   unreadSchema,
   uploadSchema,
 } from '@eclipse/shared';
@@ -65,7 +65,7 @@ describe('messaging', () => {
   });
 
   const send = (who: Person, channel: Channel, body: object | string) =>
-    who.send('post', `/channels/${channel.id}/messages`, {
+    who.send('post', `/places/${channel.id}/messages`, {
       clientNonce: randomUUID(),
       ...(typeof body === 'string' ? { content: body } : body),
     });
@@ -73,10 +73,10 @@ describe('messaging', () => {
     messageSchema.parse((await send(who, channel, body).expect(201)).body);
   const page = async (who: Person, channel: Channel, query = ''): Promise<MessagePage> =>
     messagePageSchema.parse(
-      (await who.send('get', `/channels/${channel.id}/messages${query}`).expect(200)).body,
+      (await who.send('get', `/places/${channel.id}/messages${query}`).expect(200)).body,
     );
-  const unread = async (who: Person): Promise<ChannelUnread[]> =>
-    unreadSchema.parse((await who.send('get', '/unread').expect(200)).body).channels;
+  const unread = async (who: Person): Promise<UnreadPlace[]> =>
+    unreadSchema.parse((await who.send('get', '/unread').expect(200)).body).places;
 
   /** A server with two members and a text channel. */
   async function setup() {
@@ -108,7 +108,7 @@ describe('messaging', () => {
           });
         });
         const message = await failure;
-        expect(listener.events).toEqual([]);
+        expect(listener.news).toEqual([]);
         return message;
       };
       expect(await refused(undefined)).toBe('UNAUTHENTICATED');
@@ -257,7 +257,7 @@ describe('messaging', () => {
       await listener.socket.emitWithAck('session:refresh', {});
       await say(server.owner, server.room, 'private');
       await say(server.owner, server.room, 'still private');
-      expect(listener.events).toEqual([]);
+      expect(listener.news).toEqual([]);
     });
   });
 
@@ -272,7 +272,7 @@ describe('messaging', () => {
       ]);
       const message = await say(owner, room, 'Merhaba **dünya** <b>x</b>');
       expect(message).toMatchObject({
-        channelId: room.id,
+        placeId: room.id,
         content: 'Merhaba **dünya** <b>x</b>',
         author: { id: idOf(owner), username: owner.username },
         editedAt: null,
@@ -288,7 +288,7 @@ describe('messaging', () => {
       await say(owner, room, 'for all');
       expect((await near.next('message:created')).content).toBe('for all');
       expect((await far.next('message:created')).content).toBe('for all');
-      expect(outside.events).toEqual([]);
+      expect(outside.news).toEqual([]);
     });
 
     it('stops the moment somebody loses access, and starts when they gain it', async () => {
@@ -313,7 +313,7 @@ describe('messaging', () => {
       await b.next('server:changed');
       await say(owner, room, 'without Mira');
       expect((await a.next('message:created')).content).toBe('without Mira');
-      expect(b.events).toEqual([]);
+      expect(b.news).toEqual([]);
 
       const newcomer = await join();
       const c = await listen(newcomer, other);
@@ -377,7 +377,7 @@ describe('messaging', () => {
       ]).expect(200);
       const message = await say(owner, room, 'read only');
       await send(kaan, room, 'no').expect(403);
-      await kaan.send('post', `/channels/${room.id}/typing`).expect(403);
+      await kaan.send('post', `/places/${room.id}/typing`).expect(403);
       await kaan
         .send('put', `/messages/${message.id}/reactions/${encodeURIComponent('👍')}`)
         .expect(403);
@@ -410,11 +410,11 @@ describe('messaging', () => {
     const heart = encodeURIComponent('❤️');
     for (const who of [kaan, outsider]) {
       const calls: [Parameters<Person['send']>[0], string, object?][] = [
-        ['get', `/channels/${secret.id}/messages`],
-        ['post', `/channels/${secret.id}/messages`, { clientNonce: randomUUID(), content: 'x' }],
-        ['get', `/channels/${secret.id}/pins`],
-        ['put', `/channels/${secret.id}/read`, { messageId: message.id }],
-        ['post', `/channels/${secret.id}/typing`],
+        ['get', `/places/${secret.id}/messages`],
+        ['post', `/places/${secret.id}/messages`, { clientNonce: randomUUID(), content: 'x' }],
+        ['get', `/places/${secret.id}/pins`],
+        ['put', `/places/${secret.id}/read`, { messageId: message.id }],
+        ['post', `/places/${secret.id}/typing`],
         ['get', `/servers/${server.id}/search?q=secret&channelId=${secret.id}`],
         ['patch', `/messages/${message.id}`, { content: 'x' }],
         ['delete', `/messages/${message.id}`],
@@ -463,7 +463,7 @@ describe('messaging', () => {
     expect(numbers(around)).toEqual(range(8, 14));
     expect(around.older).toBe(around.items[0]?.id);
     await owner
-      .send('get', `/channels/${channelId}/messages?before=${last.older}&after=${last.older}`)
+      .send('get', `/places/${channelId}/messages?before=${last.older}&after=${last.older}`)
       .expect(400);
   });
 
@@ -487,7 +487,7 @@ describe('messaging', () => {
     await owner.send('put', `/messages/${message.id}/pin`).expect(204);
     await owner.send('delete', `/messages/${message.id}`).expect(204);
     expect(await listener.next('message:deleted')).toEqual({
-      channelId: room.id,
+      placeId: room.id,
       messageId: message.id,
     });
     const { items } = await page(mira, room);
@@ -537,7 +537,7 @@ describe('messaging', () => {
     for (const { id } of [a, b, a]) await owner.send('put', `/messages/${id}/pin`).expect(204);
     const pins = async () =>
       (
-        (await kaan.send('get', `/channels/${room.id}/pins`).expect(200)).body as {
+        (await kaan.send('get', `/places/${room.id}/pins`).expect(200)).body as {
           messages: Message[];
         }
       ).messages.map(({ content }) => content);
@@ -561,8 +561,7 @@ describe('messaging', () => {
     expect((await say(owner, room, '@everyone')).mentionsEveryone).toBe(true);
     const entry = {
       serverId: server.id,
-      channelId: room.id,
-      unread: true,
+      placeId: room.id,
       readUpTo: expect.any(String) as string,
     };
     expect(await unread(kaan)).toEqual([{ ...entry, mentions: 2 }]);
@@ -573,12 +572,12 @@ describe('messaging', () => {
     const listener = await listen(kaan);
     const [first, , , last] = (await page(kaan, room)).items;
     const read = (messageId = '') =>
-      kaan.send('put', `/channels/${room.id}/read`, { messageId }).expect(204);
+      kaan.send('put', `/places/${room.id}/read`, { messageId }).expect(204);
     await read(last?.id);
     await read(first?.id);
     expect(await unread(kaan)).toEqual([]);
-    expect(listener.all('read:updated')).toEqual([{ channelId: room.id, messageId: last?.id }]);
-    await kaan.send('put', `/channels/${room.id}/read`, { messageId: randomUUID() }).expect(404);
+    expect(listener.all('read:updated')).toEqual([{ placeId: room.id, messageId: last?.id }]);
+    await kaan.send('put', `/places/${room.id}/read`, { messageId: randomUUID() }).expect(404);
 
     // Somebody who cannot see the channel is not named, or they would learn of it.
     const secret = await hidden(server);
@@ -589,9 +588,9 @@ describe('messaging', () => {
     const { path, kaan, mira, room } = await setup();
     const listener = await listen(mira);
     await kaan.send('patch', `${path}/members/${idOf(kaan)}`, { nickname: 'Captain' }).expect(204);
-    await kaan.send('post', `/channels/${room.id}/typing`).expect(204);
+    await kaan.send('post', `/places/${room.id}/typing`).expect(204);
     expect(await listener.next('typing:started')).toEqual({
-      channelId: room.id,
+      placeId: room.id,
       userId: idOf(kaan),
       name: 'Captain',
     });
@@ -822,7 +821,7 @@ describe('messaging', () => {
 
         // The address is forgotten with the last message that has it.
         const { items } = messagePageSchema.parse(
-          (await kaan.send('get', `/channels/${room.id}/messages`).expect(200)).body,
+          (await kaan.send('get', `/places/${room.id}/messages`).expect(200)).body,
         );
         for (const { id } of items) await kaan.send('delete', `/messages/${id}`).expect(204);
         const stored = { where: { url: page } };

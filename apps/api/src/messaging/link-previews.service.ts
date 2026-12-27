@@ -7,8 +7,6 @@ import {
 } from '@nestjs/common';
 import type { Message } from '@eclipse/shared';
 import { PrismaService } from '../database/prisma.service.js';
-import { RealtimePublisher } from '../realtime/realtime.publisher.js';
-import { MessageReader } from './message-reader.js';
 import { fetchPage, PUBLIC_INTERNET } from './page-fetcher.js';
 
 const MAX_LINKS = 3;
@@ -37,11 +35,7 @@ export class LinkPreviewsService implements OnApplicationBootstrap, OnModuleDest
   /** Tests replace this to reach a server of their own. */
   rules = PUBLIC_INTERNET;
 
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly reader: MessageReader,
-    private readonly realtime: RealtimePublisher,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   onApplicationBootstrap(): void {
     this.timer = setInterval(() => {
@@ -69,12 +63,18 @@ export class LinkPreviewsService implements OnApplicationBootstrap, OnModuleDest
     });
   }
 
-  add({ id, content, author }: Message): void {
+  /** `attached` runs once the message has previews. */
+  add({ id, content, author }: Message, attached: () => Promise<void>): void {
     const links = linksIn(content);
     if (links.length === 0 || this.waiting.length >= MAX_WAITING) return;
     const own = this.waiting.filter(({ authorId }) => authorId === author.id);
     if (own.length >= MAX_WAITING_EACH) return;
-    this.waiting.push({ authorId: author.id, run: () => this.attach(id, content, links) });
+    this.waiting.push({
+      authorId: author.id,
+      run: async () => {
+        if (await this.attach(id, content, links)) await attached();
+      },
+    });
     this.next();
   }
 
@@ -95,32 +95,24 @@ export class LinkPreviewsService implements OnApplicationBootstrap, OnModuleDest
       });
   }
 
-  private async attach(messageId: string, content: string, links: string[]): Promise<void> {
+  private async attach(messageId: string, content: string, links: string[]): Promise<boolean> {
     const found = (await Promise.all(links.map((url) => this.preview(url)))).filter(
       (id) => id !== null,
     );
-    if (found.length === 0) return;
-    const attached = await this.prisma.$transaction(async (tx) => {
+    if (found.length === 0) return false;
+    return this.prisma.$transaction(async (tx) => {
       // Not if it was edited or deleted while the pages loaded.
-      const [current] = await tx.$queryRaw<{ channelId: string; serverId: string }[]>`
-        SELECT m."channelId", c."serverId" FROM "messages" AS m
-        JOIN "channels" AS c ON c."id" = m."channelId"
-        WHERE m."id" = ${messageId}::uuid AND m."content" = ${content} AND m."deletedAt" IS NULL
-        FOR UPDATE OF m`;
-      if (!current) return null;
+      const rows = await tx.$queryRaw`
+        SELECT 1 FROM "messages"
+        WHERE "id" = ${messageId}::uuid AND "content" = ${content} AND "deletedAt" IS NULL
+        FOR UPDATE`;
+      if (!Array.isArray(rows) || rows.length === 0) return false;
       await tx.messageLinkPreview.createMany({
         data: found.map((previewId) => ({ messageId, previewId })),
         skipDuplicates: true,
       });
-      return current;
+      return true;
     });
-    if (!attached) return;
-    const [message] = await this.reader.read(
-      { id: messageId, channelId: attached.channelId },
-      // Reactions are not sent, so it does not matter whose they would be.
-      { viewerId: messageId, serverId: attached.serverId },
-    );
-    if (message) this.realtime.toChannel(attached.channelId, 'message:updated', message);
   }
 
   /** From the cache if it is fresh. That a page has nothing to show is remembered as well. */

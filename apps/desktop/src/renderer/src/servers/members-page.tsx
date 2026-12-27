@@ -17,6 +17,7 @@ import { Field } from '../components/field.js';
 import { Form } from '../components/form.js';
 import { Checkbox } from '../components/select.js';
 import { useForm } from '../lib/use-form.js';
+import { openProfile } from '../social/profile.js';
 import { change, membersQuery, serverPath } from './queries.js';
 
 export function MembersPage({ server, selfId }: { server: Server; selfId: string }) {
@@ -87,7 +88,15 @@ function MemberRow({ member, server, selfId }: RowProps) {
       <Avatar name={nameOf(member)} color={member.accentColor} />
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2">
-          <span className="truncate font-medium">{nameOf(member)}</span>
+          <button
+            type="button"
+            className="truncate font-medium hover:underline"
+            onClick={() => {
+              openProfile(member.userId);
+            }}
+          >
+            {nameOf(member)}
+          </button>
           <span className="text-muted truncate text-xs">{member.username}</span>
         </p>
         {member.customStatus && <p className="text-muted truncate">{member.customStatus}</p>}
