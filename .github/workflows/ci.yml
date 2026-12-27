@@ -76,3 +76,39 @@ jobs:
           name: desktop-test-results
           path: apps/desktop/test-results
           retention-days: 7
+
+  platforms:
+    name: Tests and installer on ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Windows, os: windows-2025 }
+          - { system: macOS, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run setup
+      # These machines cannot run the Linux containers of `pnpm services:up`.
+      - run: node scripts/native-services.mjs
+      - run: pnpm db:migrate
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm test:e2e
+      - name: Build the installer, unsigned
+        run: pnpm --filter @eclipse/desktop package
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.os }}
+          path: |
+            apps/desktop/test-results
+            ~/.eclipse-services/*.log
+          retention-days: 7

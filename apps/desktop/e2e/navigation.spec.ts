@@ -50,7 +50,7 @@ test('a new person says who they are, and only once', async () => {
 
 test('the keyboard finds servers, channels and people', async () => {
   await kaan.button('Home').click();
-  await press('Control+K');
+  await press('ControlOrMeta+K');
   await expect(switcher()).toBeVisible();
   await kaan.page.keyboard.type('gener');
   await expect(results()).toHaveText([/general\s*Umbra/]);
@@ -59,14 +59,14 @@ test('the keyboard finds servers, channels and people', async () => {
   await expect(place('general')).toBeVisible();
 
   // Somebody who is only in the same server.
-  await press('Control+K');
+  await press('ControlOrMeta+K');
   await kaan.page.keyboard.type('mira');
   await expect(results()).toHaveText([/Mira Moon/]);
   await press('Enter');
   await expect(kaan.dialog('Mira Moon')).toBeVisible();
   await press('Escape');
 
-  await press('Control+K');
+  await press('ControlOrMeta+K');
   await kaan.page.keyboard.type('no such thing');
   await expect(switcher().getByText('Nothing you can go to has this name.')).toBeVisible();
   await press('Escape');
@@ -93,11 +93,11 @@ test('the keyboard moves between places, and lists its keys', async () => {
   await press('Alt+ArrowUp');
   await expect(place('plans')).toBeVisible();
 
-  await press('Control+F');
+  await press('ControlOrMeta+F');
   await expect(kaan.page.getByLabel('Messages in Umbra')).toBeFocused();
   await press('Escape');
 
-  await press('Control+/');
+  await press('ControlOrMeta+/');
   const list = kaan.dialog('Keyboard shortcuts');
   await expect(list.getByText('Go to a server, channel or person')).toBeVisible();
   // Nothing moves behind a dialog.
@@ -105,7 +105,7 @@ test('the keyboard moves between places, and lists its keys', async () => {
   await press('Escape');
   await expect(list).toHaveCount(0);
   await expect(place('plans')).toBeVisible();
-  await press('Control+,');
+  await press('ControlOrMeta+,');
   await expect(kaan.heading(kaan.username)).toBeVisible();
 });
 
@@ -187,7 +187,7 @@ test('if nothing can be drawn, loading again helps', async () => {
       return trim.call(this);
     };
   });
-  await press('Control+K');
+  await press('ControlOrMeta+K');
   await expect(kaan.heading('Eclipse ran into a problem')).toBeVisible();
   await kaan.button('Load again').click();
   await expect(kaan.heading('Umbra')).toBeVisible();

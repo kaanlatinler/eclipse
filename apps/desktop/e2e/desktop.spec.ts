@@ -106,6 +106,23 @@ test('no key that somebody types with can become a global shortcut', () => {
   }
 });
 
+/** Control, Alt and M, for whatever program is in front. */
+const pressAnywhere = () => {
+  const [program, ...options] = {
+    win32: [
+      'powershell',
+      '-Command',
+      "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('^%m')",
+    ],
+    darwin: [
+      'osascript',
+      '-e',
+      'tell application "System Events" to key code 46 using {control down, option down}',
+    ],
+  }[process.platform as string] ?? ['xdotool', 'key', 'ctrl+alt+m'];
+  return run(program ?? '', options);
+};
+
 test('a shortcut mutes from any program', async () => {
   const settings = ben.page.getByRole('region', { name: 'This computer' });
   await settings.getByRole('button', { name: 'Keys to mute: none' }).click();
@@ -132,9 +149,9 @@ test('a shortcut mutes from any program', async () => {
     BrowserWindow.getAllWindows()[0]?.minimize();
   });
   // Pressed for the whole screen, not for the page.
-  await run('xdotool', ['key', 'ctrl+alt+m']);
+  await pressAnywhere();
   await expect(bar.getByRole('button', { name: 'Unmute' })).toBeAttached();
-  await run('xdotool', ['key', 'ctrl+alt+m']);
+  await pressAnywhere();
   await expect(bar.getByRole('button', { name: 'Mute', exact: true })).toBeAttached();
   await bar.getByRole('button', { name: 'Leave' }).evaluate((button: HTMLElement) => {
     button.click();
