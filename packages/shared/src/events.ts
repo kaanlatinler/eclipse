@@ -1,0 +1,44 @@
+import { z } from 'zod';
+import { idSchema } from './ids.js';
+import { messageSchema } from './messages.js';
+
+/** Socket.IO events. The server chooses who receives what. A client can never ask for a room. */
+
+/** Without reactions: they look different to each person. */
+const sharedMessageSchema = messageSchema.omit({ reactions: true });
+const reactionChangeSchema = z.object({
+  channelId: idSchema,
+  messageId: idSchema,
+  emoji: z.string(),
+  userId: idSchema,
+});
+
+export const serverEvents = {
+  /** Everything visible is subscribed. What was missed before this has to be fetched. */
+  ready: z.object({}),
+  /** Something in a server changed that the person can look at, or whether they can see it. */
+  'server:changed': z.object({ serverId: idSchema }),
+  'message:created': sharedMessageSchema,
+  'message:updated': sharedMessageSchema,
+  'message:deleted': z.object({ channelId: idSchema, messageId: idSchema }),
+  'reaction:added': reactionChangeSchema,
+  'reaction:removed': reactionChangeSchema,
+  'typing:started': z.object({ channelId: idSchema, userId: idSchema, name: z.string() }),
+  /** Read on another device. */
+  'read:updated': z.object({ channelId: idSchema, messageId: idSchema }),
+} as const;
+export type ServerEvent = keyof typeof serverEvents;
+export type ServerEventData<Event extends ServerEvent> = z.infer<(typeof serverEvents)[Event]>;
+
+export const clientEvents = {
+  /** A newer access token of the same session. Without one the server hangs up at expiry. */
+  'session:refresh': z.object({ token: z.string().max(2048) }),
+  'typing:start': z.object({ channelId: idSchema }),
+} as const;
+export type ClientEvent = keyof typeof clientEvents;
+
+/** Every client event is answered with this. */
+export const ackSchema = z.object({ ok: z.boolean() });
+
+/** The reason a connection is refused. The client renews its token and tries again. */
+export const SOCKET_UNAUTHENTICATED = 'UNAUTHENTICATED';

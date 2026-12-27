@@ -10,7 +10,11 @@ import { deriveKey } from './keys.js';
 const LIFETIME_MS = 10 * 60 * 1000;
 const ISSUER = 'eclipse';
 const AUDIENCE = 'eclipse-api';
-const claimsSchema = z.object({ sub: idSchema, sid: idSchema });
+const claimsSchema = z.object({ sub: idSchema, sid: idSchema, exp: z.number() });
+
+export interface VerifiedAuth extends Auth {
+  expiresAt: Date;
+}
 
 @Injectable()
 export class AccessTokenService {
@@ -34,7 +38,7 @@ export class AccessTokenService {
   }
 
   /** Null for a token that is malformed, forged or expired. Does not look at the session. */
-  async verify(token: string): Promise<Auth | null> {
+  async verify(token: string): Promise<VerifiedAuth | null> {
     try {
       const { payload } = await jwtVerify(token, this.key, {
         algorithms: ['HS256'],
@@ -43,7 +47,9 @@ export class AccessTokenService {
         requiredClaims: ['exp'],
       });
       const claims = claimsSchema.safeParse(payload);
-      return claims.success ? { userId: claims.data.sub, sessionId: claims.data.sid } : null;
+      if (!claims.success) return null;
+      const { sub, sid, exp } = claims.data;
+      return { userId: sub, sessionId: sid, expiresAt: new Date(exp * 1000) };
     } catch (error) {
       if (error instanceof errors.JOSEError) return null;
       throw error;

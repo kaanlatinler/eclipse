@@ -16,6 +16,7 @@ import {
   PermissionService,
   requirePermission,
 } from '../permissions/permission.service.js';
+import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { prepareToJoin } from './servers.service.js';
 
@@ -41,6 +42,7 @@ export class InvitationsService {
     private readonly permissions: PermissionService,
     private readonly throttle: ThrottleService,
     private readonly log: ModerationLogService,
+    private readonly realtime: RealtimePublisher,
   ) {}
 
   async list(userId: string, serverId: string): Promise<Invitation[]> {
@@ -134,6 +136,7 @@ export class InvitationsService {
       await tx.serverMember.create({ data: { serverId, userId } });
       await tx.invitation.update({ where: { id }, data: { useCount: { increment: 1 } } });
     });
+    await this.realtime.serverChanged(serverId, [userId]);
     return serverId;
   }
 

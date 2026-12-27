@@ -17,6 +17,10 @@ export const ErrorCode = {
   NOT_FOUND: 'NOT_FOUND',
   INVITATION_INVALID: 'INVITATION_INVALID',
   LIMIT_REACHED: 'LIMIT_REACHED',
+  FILE_TOO_LARGE: 'FILE_TOO_LARGE',
+  STORAGE_FULL: 'STORAGE_FULL',
+  /** The content is not what the name says, or never arrived. */
+  FILE_REJECTED: 'FILE_REJECTED',
   /** Somebody else changed it first. Reload and try again. */
   OUT_OF_DATE: 'OUT_OF_DATE',
 } as const;

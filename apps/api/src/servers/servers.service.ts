@@ -23,6 +23,7 @@ import {
   requirePermission,
 } from '../permissions/permission.service.js';
 import { RolesService } from '../permissions/roles.service.js';
+import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 
 const MAX_MEMBERSHIPS = 100;
@@ -48,6 +49,7 @@ export class ServersService {
     private readonly throttle: ThrottleService,
     private readonly log: ModerationLogService,
     private readonly audit: AuditService,
+    private readonly realtime: RealtimePublisher,
   ) {}
 
   /** In the order they were joined. */
@@ -66,7 +68,7 @@ export class ServersService {
 
   async create(userId: string, name: string): Promise<Server> {
     await this.throttle.attempt({ policy: CREATE_SERVER, subject: userId });
-    return this.prisma.$transaction(async (tx) => {
+    const server = await this.prisma.$transaction(async (tx) => {
       await prepareToJoin(userId, tx);
       const { id } = await tx.server.create({
         data: { name, ownerId: userId, members: { create: { userId } } },
@@ -75,6 +77,8 @@ export class ServersService {
       await this.channels.createDefaults(id, tx);
       return this.describe(await this.permissions.forServer(userId, id, tx), tx);
     });
+    await this.realtime.serverChanged(server.id, [userId]);
+    return server;
   }
 
   update(

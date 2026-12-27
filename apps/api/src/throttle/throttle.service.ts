@@ -45,6 +45,25 @@ end
 return 0
 `;
 
+/** For things people do all the time: `burst` at once, then one every `everyMs`. */
+export interface PacePolicy {
+  name: string;
+  burst: number;
+  everyMs: number;
+}
+
+/** Keeps the moment at which everything done so far is paid off. */
+const PACE = `
+local time = redis.call('TIME')
+local now = time[1] * 1000 + math.floor(time[2] / 1000)
+local burst, every = tonumber(ARGV[1]), tonumber(ARGV[2])
+local paid = math.max(now, tonumber(redis.call('GET', KEYS[1]) or '0')) + every
+local wait = paid - now - burst * every
+if wait > 0 then return wait end
+redis.call('SET', KEYS[1], paid, 'PX', paid - now)
+return 0
+`;
+
 @Injectable()
 export class ThrottleService {
   constructor(private readonly redis: RedisService) {}
@@ -57,16 +76,19 @@ export class ThrottleService {
       ...keys.map((key) => this.redisKey(key)),
       ...keys.flatMap(({ policy }) => [policy.free, policy.baseMs, policy.maxMs, policy.windowMs]),
     )) as number;
-    if (waitMs > 0) {
-      const seconds = Math.ceil(waitMs / 1000);
-      throw new ApiError(
-        HttpStatus.TOO_MANY_REQUESTS,
-        ErrorCode.RATE_LIMITED,
-        `Too many attempts. Try again in ${seconds} seconds.`,
-        undefined,
-        seconds,
-      );
-    }
+    if (waitMs > 0) throw tooMany('Too many attempts', waitMs);
+  }
+
+  /** Throws RATE_LIMITED for somebody who is too fast. */
+  async pace(policy: PacePolicy, subject: string): Promise<void> {
+    const waitMs = (await this.redis.client.eval(
+      PACE,
+      1,
+      this.redisKey({ policy, subject }),
+      policy.burst,
+      policy.everyMs,
+    )) as number;
+    if (waitMs > 0) throw tooMany('That was a lot at once', waitMs);
   }
 
   /** Forgets earlier attempts, after one that proved who the caller is. */
@@ -74,10 +96,21 @@ export class ThrottleService {
     await this.redis.client.del(...keys.map((key) => this.redisKey(key)));
   }
 
-  private redisKey({ policy, subject }: ThrottleKey): string {
+  private redisKey({ policy, subject }: { policy: { name: string }; subject: string }): string {
     // Hashed, so Redis holds no email addresses.
     return `throttle:${policy.name}:${createHash('sha256').update(subject).digest('base64url')}`;
   }
+}
+
+function tooMany(what: string, waitMs: number): ApiError {
+  const seconds = Math.ceil(waitMs / 1000);
+  return new ApiError(
+    HttpStatus.TOO_MANY_REQUESTS,
+    ErrorCode.RATE_LIMITED,
+    `${what}. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
+    undefined,
+    seconds,
+  );
 }
 
 /** One subject per IPv6 network: a single customer usually controls a whole /64. */

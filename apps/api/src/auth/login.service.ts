@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { ApiError } from '../http/api-error.js';
+import { RealtimePublisher } from '../realtime/realtime.publisher.js';
 import { ThrottleService } from '../throttle/throttle.service.js';
 import { UsersService } from '../users/users.service.js';
 import { lockUser } from './lock-user.js';
@@ -22,6 +23,7 @@ export class LoginService {
     private readonly sessions: SessionService,
     private readonly users: UsersService,
     private readonly audit: AuditService,
+    private readonly realtime: RealtimePublisher,
   ) {}
 
   async login(
@@ -76,6 +78,8 @@ export class LoginService {
       return { ...session, self: await this.users.getSelf(user.id, tx) };
     });
 
+    // This device may have had an earlier session.
+    await this.realtime.sessionsChanged(user.id);
     const { sessionId, deviceId, refreshToken, self } = result;
     const tokens = await this.sessions.tokensFor({ userId: user.id, sessionId }, refreshToken);
     return { ...tokens, deviceId, user: self };

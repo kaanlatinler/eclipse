@@ -4,7 +4,6 @@ import { ErrorCode, type registerSchema, type verifyEmailSchema } from '@eclipse
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../database/prisma.service.js';
-import { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
 import { MailService } from '../mail/mail.service.js';
 import { RedisService } from '../redis/redis.service.js';
@@ -140,8 +139,4 @@ function usernameTaken(): ApiError {
   return new ApiError(HttpStatus.CONFLICT, ErrorCode.USERNAME_TAKEN, 'This username is taken', {
     username: ['This username is taken'],
   });
-}
-
-export function isUniqueViolation(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
