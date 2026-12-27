@@ -9,6 +9,7 @@ import { AuthGuard } from './auth.guard.js';
 import { CleanupService } from './cleanup.service.js';
 import { EmailCodeService } from './email-code.service.js';
 import { LoginService } from './login.service.js';
+import { PasswordConfirmation } from './password-confirmation.js';
 import { PasswordHasher } from './password-hasher.js';
 import { RegistrationService } from './registration.service.js';
 import { SessionService } from './session.service.js';
@@ -22,10 +23,12 @@ import { SessionService } from './session.service.js';
     CleanupService,
     EmailCodeService,
     LoginService,
+    PasswordConfirmation,
     PasswordHasher,
     RegistrationService,
     SessionService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
+  exports: [PasswordConfirmation],
 })
 export class AuthModule {}

@@ -31,7 +31,8 @@ export class CleanupService implements OnApplicationBootstrap, OnModuleDestroy {
     clearInterval(this.timer);
   }
 
-  async run(now = Date.now()): Promise<void> {
+  async run(): Promise<void> {
+    const now = Date.now();
     const past = (ageMs = 0) => ({ lt: new Date(now - ageMs) });
     await this.prisma.refreshToken.deleteMany({ where: { expiresAt: past() } });
     // Kept a month after they end, to explain a report of a stolen account.

@@ -18,7 +18,8 @@ export type AuditEvent =
   | 'password.reset_requested'
   | 'password.reset'
   | 'email.change_requested'
-  | 'email.changed';
+  | 'email.changed'
+  | 'server.deleted';
 
 export interface AuditEntry {
   event: AuditEvent;

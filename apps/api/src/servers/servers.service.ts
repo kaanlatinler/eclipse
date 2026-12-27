@@ -1,0 +1,175 @@
+import { HttpStatus, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  ErrorCode,
+  type Server,
+  type ServerSummary,
+  type transferServerSchema,
+  type updateServerSchema,
+} from '@eclipse/shared';
+import type { z } from 'zod';
+import { AuditService } from '../audit/audit.service.js';
+import { lockActiveUser } from '../auth/lock-user.js';
+import { PasswordConfirmation } from '../auth/password-confirmation.js';
+import { ChannelsService } from '../channels/channels.service.js';
+import { PrismaService } from '../database/prisma.service.js';
+import { withoutUndefined } from '../database/without-undefined.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import { ApiError } from '../http/api-error.js';
+import { ModerationLogService } from '../moderation/moderation-log.service.js';
+import {
+  type Access,
+  forbidden,
+  PermissionService,
+  requirePermission,
+} from '../permissions/permission.service.js';
+import { RolesService } from '../permissions/roles.service.js';
+import { ThrottleService } from '../throttle/throttle.service.js';
+
+const MAX_MEMBERSHIPS = 100;
+const HOUR = 60 * 60 * 1000;
+const CREATE_SERVER = {
+  name: 'create-server',
+  free: 10,
+  baseMs: 60_000,
+  maxMs: HOUR,
+  windowMs: HOUR,
+};
+
+type Db = Prisma.TransactionClient;
+
+@Injectable()
+export class ServersService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly permissions: PermissionService,
+    private readonly roles: RolesService,
+    private readonly channels: ChannelsService,
+    private readonly passwords: PasswordConfirmation,
+    private readonly throttle: ThrottleService,
+    private readonly log: ModerationLogService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** In the order they were joined. */
+  async list(userId: string): Promise<ServerSummary[]> {
+    const memberships = await this.prisma.serverMember.findMany({
+      where: { userId },
+      select: { server: { select: { id: true, name: true } } },
+      orderBy: { joinedAt: 'asc' },
+    });
+    return memberships.map(({ server }) => server);
+  }
+
+  async get(userId: string, serverId: string): Promise<Server> {
+    return this.describe(await this.permissions.forServer(userId, serverId), this.prisma);
+  }
+
+  async create(userId: string, name: string): Promise<Server> {
+    await this.throttle.attempt({ policy: CREATE_SERVER, subject: userId });
+    return this.prisma.$transaction(async (tx) => {
+      await prepareToJoin(userId, tx);
+      const { id } = await tx.server.create({
+        data: { name, ownerId: userId, members: { create: { userId } } },
+      });
+      await this.roles.createDefaults(id, tx);
+      await this.channels.createDefaults(id, tx);
+      return this.describe(await this.permissions.forServer(userId, id, tx), tx);
+    });
+  }
+
+  update(
+    userId: string,
+    serverId: string,
+    changes: z.output<typeof updateServerSchema>,
+  ): Promise<Server> {
+    return this.permissions.change(userId, serverId, async (tx, access) => {
+      requirePermission(access, 'MANAGE_SERVER');
+      const { name } = await tx.server.update({
+        where: { id: serverId },
+        data: withoutUndefined(changes),
+      });
+      await this.log.record(
+        { serverId, actorId: userId, action: 'SERVER_UPDATED', details: { name } },
+        tx,
+      );
+      return this.describe(access, tx);
+    });
+  }
+
+  async delete(
+    userId: string,
+    serverId: string,
+    currentPassword: string,
+    ip: string,
+  ): Promise<void> {
+    requireOwner(await this.permissions.forServer(userId, serverId));
+    await this.passwords.confirm(userId, currentPassword);
+    await this.permissions.change(userId, serverId, async (tx, access) => {
+      requireOwner(access);
+      const { name } = await tx.server.delete({ where: { id: serverId } });
+      // The server's own log is gone with it.
+      await this.audit.record(
+        { event: 'server.deleted', userId, ip, metadata: { serverId, name } },
+        tx,
+      );
+    });
+  }
+
+  async transfer(
+    userId: string,
+    serverId: string,
+    { userId: newOwnerId, currentPassword }: z.output<typeof transferServerSchema>,
+  ): Promise<void> {
+    requireOwner(await this.permissions.forServer(userId, serverId));
+    await this.passwords.confirm(userId, currentPassword);
+    await this.permissions.change(userId, serverId, async (tx, access) => {
+      requireOwner(access);
+      const member = await tx.serverMember.findUnique({
+        where: { serverId_userId: { serverId, userId: newOwnerId } },
+      });
+      if (!member || !(await lockActiveUser(newOwnerId, tx))) throw new NotFoundException();
+      await tx.server.update({ where: { id: serverId }, data: { ownerId: newOwnerId } });
+      await this.log.record(
+        {
+          serverId,
+          actorId: userId,
+          action: 'OWNERSHIP_TRANSFERRED',
+          targetUserId: newOwnerId,
+        },
+        tx,
+      );
+    });
+  }
+
+  private async describe(access: Access, db: Db): Promise<Server> {
+    const { id, name, description, ownerId } = await db.server.findUniqueOrThrow({
+      where: { id: access.serverId },
+    });
+    return {
+      id,
+      name,
+      description,
+      ownerId,
+      permissions: [...access.permissions],
+      rank: access.rank,
+      roles: await this.roles.list(id, db),
+      channels: await this.channels.listVisible(access, db),
+    };
+  }
+}
+
+/** Locks the person's row, so that the limit holds and the account cannot vanish meanwhile. */
+export async function prepareToJoin(userId: string, tx: Db): Promise<void> {
+  if (!(await lockActiveUser(userId, tx))) throw new UnauthorizedException();
+  if ((await tx.serverMember.count({ where: { userId } })) >= MAX_MEMBERSHIPS) {
+    throw new ApiError(
+      HttpStatus.CONFLICT,
+      ErrorCode.LIMIT_REACHED,
+      `You can be in ${MAX_MEMBERSHIPS} servers`,
+    );
+  }
+}
+
+function requireOwner({ subject }: Access): void {
+  if (!subject.isOwner) throw forbidden('Only the owner can do this');
+}

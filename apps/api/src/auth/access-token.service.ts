@@ -1,3 +1,4 @@
+import { idSchema } from '@eclipse/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { errors, jwtVerify, SignJWT } from 'jose';
 import { z } from 'zod';
@@ -9,7 +10,7 @@ import { deriveKey } from './keys.js';
 const LIFETIME_MS = 10 * 60 * 1000;
 const ISSUER = 'eclipse';
 const AUDIENCE = 'eclipse-api';
-const claimsSchema = z.object({ sub: z.uuid(), sid: z.uuid() });
+const claimsSchema = z.object({ sub: idSchema, sid: idSchema });
 
 @Injectable()
 export class AccessTokenService {

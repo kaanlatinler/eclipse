@@ -4,7 +4,7 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 
 ## Conventions
 
-- **Errors**: `{ "error": { "code": "INVITE_EXPIRED", "message": "…", "fields"?: { … } } }`. Clients act on `code`.
+- **Errors**: `{ "error": { "code": "INVITATION_INVALID", "message": "…", "fields"?: { … } } }`. Clients act on `code`.
 - **404** means missing or not visible to you. **403** means visible, but not allowed.
 - **Pages**: `?before=<id>&limit=50` (or `after`) returns `{ items, nextCursor }`. The limit is at most 100.
 - **Rate limits**: `429` with `Retry-After`.
@@ -29,7 +29,7 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 ### users and social
 | | |
 | --- | --- |
-| `GET /users/me`, `PATCH /users/me/profile`, `PATCH /users/me/settings` | |
+| `GET /users/me`, `PATCH /users/me/profile`, `PATCH /users/me/settings` | Profile: display name, bio, color, custom status |
 | `GET /users/:id`, `GET /users/search?q=` | Limited by privacy settings |
 | `GET /friends`, `DELETE /friends/:userId` | |
 | `GET /friend-requests`, `POST /friend-requests`, `POST /friend-requests/:id/accept`, `DELETE /friend-requests/:id` | Delete declines or cancels |
@@ -38,16 +38,17 @@ Base path `/v1`. JSON. Authentication is `Authorization: Bearer <access token>` 
 ### servers
 | | |
 | --- | --- |
-| `GET /servers`, `POST /servers`, `GET · PATCH · DELETE /servers/:id` | |
-| `POST /servers/:id/transfer`, `POST /servers/:id/leave` | |
+| `GET /servers`, `POST /servers`, `GET · PATCH /servers/:id` | One server comes with its roles, the channels you can see, and your permissions |
+| `POST /servers/:id/transfer`, `POST /servers/:id/delete` | Need the current password |
+| `POST /servers/:id/leave` | |
 | `GET /servers/:id/members?q=`, `PATCH · DELETE /servers/:id/members/:userId` | Delete kicks |
 | `GET /servers/:id/bans`, `PUT · DELETE /servers/:id/bans/:userId` | |
 | `GET · POST /servers/:id/invitations`, `DELETE /servers/:id/invitations/:id` | |
 | `GET /invitations/:code`, `POST /invitations/:code/accept`, `POST /invitations/:code/send` | Preview, join, send to a friend |
-| `GET · POST /servers/:id/roles`, `PATCH · DELETE /servers/:id/roles/:roleId`, `PUT /servers/:id/roles/order` | |
-| `PUT /servers/:id/members/:userId/roles` | Replace a member's roles |
-| `GET · POST /servers/:id/channels`, `PUT /servers/:id/channels/order` | |
-| `PATCH · DELETE /channels/:id`, `GET · PUT /channels/:id/permissions` | |
+| `POST /servers/:id/roles`, `PATCH · DELETE /servers/:id/roles/:roleId`, `PUT /servers/:id/roles/order` | |
+| `PATCH /servers/:id/members/:userId/roles` | Roles to add and to remove |
+| `POST /servers/:id/channels`, `PUT /servers/:id/channels/order` | |
+| `PATCH · DELETE /channels/:id`, `GET · PATCH /channels/:id/permissions` | Patch takes only the differences, so two editors do not undo each other |
 | `GET /servers/:id/moderation-log`, `GET /servers/:id/reports`, `POST /servers/:id/reports/:id/resolve` | |
 
 ### messages

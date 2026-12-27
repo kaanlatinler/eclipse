@@ -15,8 +15,9 @@ import {
   confirmEmailChangeSchema,
   confirmPasswordSchema,
   type sessionListSchema,
+  idSchema,
 } from '@eclipse/shared';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { ClientIp } from '../http/client-ip.js';
 import { AccountService } from './account.service.js';
 import { type Auth, CurrentAuth } from './auth.decorators.js';
@@ -54,7 +55,7 @@ export class AccountController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async revoke(
     @CurrentAuth() auth: Auth,
-    @Param('id', { schema: z.uuid() }) id: string,
+    @Param('id', { schema: idSchema }) id: string,
     @ClientIp() ip: string,
   ): Promise<void> {
     // Scoped to the caller, so another person's session looks like a missing one.

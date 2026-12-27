@@ -13,7 +13,7 @@ PostgreSQL 18 through Prisma 7. The model is [`apps/api/prisma/schema.prisma`](.
 
 | Rule | How |
 | --- | --- |
-| Roles, members and channel overrides cannot cross servers | Composite foreign keys that include `serverId` |
+| Roles, members' roles and channel overrides for roles cannot cross servers | Composite foreign keys that include `serverId` |
 | A channel's category is in the same server | Composite foreign key |
 | A message is in a channel or a conversation, never both | `CHECK` on `scope` and `channelId`, and a foreign key on `(messageId, scope)` |
 | A resent message is not duplicated | Unique `(authorId, clientNonce)` |
@@ -34,6 +34,8 @@ The application must keep one rule itself: a server's owner is one of its member
 
 Operations that depend on roles, membership or ownership start with `SELECT … FOR UPDATE` on the server row. Changes in one server happen one after another, and two concurrent edits cannot combine into an escalation. Messages do not take this lock.
 
+The order is always server, then user. Deleting an account locks all of the person's servers first.
+
 ## Deletion
 
 | Deleted | Result |
@@ -43,6 +45,7 @@ Operations that depend on roles, membership or ownership start with `SELECT … 
 | Channel | Its messages, by cascade |
 | Category | Its channels move to the top level |
 | Message | The row stays with empty content, so replies and paging hold. Attachments are deleted |
+| Membership | Roles and personal allowances. Personal denials stay |
 | Role | Assignments and overrides, by cascade |
 
 `moderation_logs` and `audit_logs` are append-only. Audit entries are kept for 180 days.

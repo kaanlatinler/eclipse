@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import type { AppInfo } from '../../shared/ipc.js';
 import { selfQuery } from './lib/api.js';
-import { AccountScreen } from './screens/account-screen.js';
 import { AuthScreen } from './screens/auth-screen.js';
 import { ConnectionScreen } from './screens/connection-screen.js';
+import { Shell } from './screens/shell.js';
 
 const RETRY_MS = 5_000;
 
@@ -23,5 +23,5 @@ export function App({ info }: { info: AppInfo }) {
     );
   }
   if (self.data === null) return <AuthScreen />;
-  return <AccountScreen self={self.data} staysSignedIn={info.staysSignedIn} />;
+  return <Shell self={self.data} staysSignedIn={info.staysSignedIn} />;
 }

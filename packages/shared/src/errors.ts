@@ -13,6 +13,12 @@ export const ErrorCode = {
   INVALID_CODE: 'INVALID_CODE',
   INVALID_REFRESH_TOKEN: 'INVALID_REFRESH_TOKEN',
   OWNS_SERVERS: 'OWNS_SERVERS',
+  FORBIDDEN: 'FORBIDDEN',
+  NOT_FOUND: 'NOT_FOUND',
+  INVITATION_INVALID: 'INVITATION_INVALID',
+  LIMIT_REACHED: 'LIMIT_REACHED',
+  /** Somebody else changed it first. Reload and try again. */
+  OUT_OF_DATE: 'OUT_OF_DATE',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 

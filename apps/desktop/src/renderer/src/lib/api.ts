@@ -69,6 +69,11 @@ export const selfQuery = {
   staleTime: Infinity,
 };
 
+/** New details of the same person. */
+export function updateSelf(self: SelfUser): void {
+  queryClient.setQueryData(SELF_KEY, self);
+}
+
 /** Changes who is signed in, and drops everything the previous person could see. */
 export function setSelf(self: SelfUser | null): void {
   queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== SELF_KEY[0] });

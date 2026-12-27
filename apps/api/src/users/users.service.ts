@@ -1,9 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { ErrorCode, type SelfUser } from '@eclipse/shared';
+import { ErrorCode, type SelfUser, type updateProfileSchema } from '@eclipse/shared';
+import type { z } from 'zod';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../http/api-error.js';
+import { withoutUndefined } from '../database/without-undefined.js';
+
+const PROFILE = { displayName: true, bio: true, accentColor: true, customStatus: true } as const;
 
 @Injectable()
 export class UsersService {
@@ -18,7 +22,7 @@ export class UsersService {
         email: true,
         platformRole: true,
         createdAt: true,
-        profile: { select: { displayName: true } },
+        profile: { select: PROFILE },
       },
     });
     if (!user.email || !user.profile) throw new Error(`User ${userId} is incomplete`);
@@ -26,15 +30,34 @@ export class UsersService {
       id: user.id,
       username: user.username,
       email: user.email,
-      displayName: user.profile.displayName,
+      ...user.profile,
       platformRole: user.platformRole,
       createdAt: user.createdAt.toISOString(),
     };
   }
 
+  async updateProfile(
+    userId: string,
+    changes: z.output<typeof updateProfileSchema>,
+  ): Promise<SelfUser> {
+    await this.prisma.userProfile.update({ where: { userId }, data: withoutUndefined(changes) });
+    return this.getSelf(userId);
+  }
+
+  /**
+   * Everything else that touches members locks the server first and then the person. Erasing
+   * follows the same order, so it cannot deadlock with a kick or a ban.
+   */
+  async lockServersOf(userId: string, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.$queryRaw`
+      SELECT 1 FROM "servers"
+      WHERE "id" IN (SELECT "serverId" FROM "server_members" WHERE "userId" = ${userId}::uuid)
+      ORDER BY "id" FOR UPDATE`;
+  }
+
   /**
    * Erases a person and keeps a nameless row for the messages they wrote.
-   * The caller holds the lock on the user's row.
+   * The caller holds the locks of `lockServersOf` and then the one on the user's row.
    */
   async erase(userId: string, tx: Prisma.TransactionClient): Promise<void> {
     if ((await tx.server.count({ where: { ownerId: userId } })) > 0) {
@@ -49,6 +72,7 @@ export class UsersService {
     await tx.emailToken.deleteMany({ where: { userId } });
     await tx.userSettings.deleteMany({ where: { userId } });
     await tx.serverMember.deleteMany({ where: { userId } });
+    await tx.channelPermission.deleteMany({ where: { userId } });
     await tx.friendship.deleteMany({ where: either('userAId', 'userBId') });
     await tx.friendRequest.deleteMany({ where: either('senderId', 'receiverId') });
     await tx.blockedUser.deleteMany({ where: either('blockerId', 'blockedId') });
